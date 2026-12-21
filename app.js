@@ -117,7 +117,9 @@ function drawFuel() {
 
 // ---------- saved places ----------
 const getPos = o => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }), no, o));
-const BLOCKED = "Location is blocked for this site. On iPhone: Settings, Privacy & Security, Location Services, Safari Websites, While Using the App. Then reload this page.";
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const BLOCKED = standalone ? "Location is blocked for this Home Screen app. Delete its icon, open the site in Safari, tap AA, Website Settings, Location, Allow, then add it to the Home Screen again. Or just type a postcode."
+  : "Location is blocked for this site. In Safari, tap AA in the address bar, then Website Settings, Location, Allow. Then reload.";
 // A quick coarse fix first, then a precise one if that fails. The last position is kept so the page can show results at once next time.
 const locate = async () => {
   if (!navigator.geolocation) throw new Error("This browser has no location.");
@@ -237,7 +239,7 @@ function renderNear() {
       cur = { all, me, label, district, rows: [] }; filter(); draw();
     } catch (e) { fail(out, e); }
   };
-  const go = async typed => {
+  const go = async (typed, tapped) => {
     cur = null; list.replaceChildren(); verdict.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you… Tap Allow if your browser asks for your location.");
     try {
       if (!typed) {
@@ -248,15 +250,17 @@ function renderNear() {
       if (!found.length) return status(out, `Could not find "${typed}"${S.settings.country ? " in " + COUNTRIES[S.settings.country] : ""}. Try a town name or a postcode, or change the country.`, true);
       const cc = found[0].cc || S.settings.country || "AT", m = /^1(\d\d)0$/.exec(typed.trim());
       run(found[0], found[0].label, cc, m && cc === "AT" && ADJ[+m[1]] ? +m[1] : 0);
-    } catch (e) { fail(out, e); }
+    } catch (e) {
+      if (e.message === BLOCKED && !tapped) return status(out, "Tap Use my location to share where you are. Or type a postcode.");
+      fail(out, e); if (e.message === BLOCKED) out.append(h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => location.reload() }, "Reload page"))); }
   };
   const search = () => { const t = where.value.trim(); if (t) go(t); else status(out, "Type a place or postcode first, or tap Use my location.", true); };
   where.addEventListener("keydown", e => { if (e.key === "Enter") search(); });
   drawChips();
   nearBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Stations near you"), h("div", { class: "row" }, where, h("button", { class: "primary", onclick: search }, "Search")),
-    h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, country), h("div", { style: "flex:0 0 100px" }, radius)), h("div", { class: "actions" }, h("button", { onclick: () => go("") }, "Use my location")), chips, out, verdict, list);
+    h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, country), h("div", { style: "flex:0 0 100px" }, radius)), h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => go("", true) }, "Use my location")), chips, out, verdict, list);
   // Used by the Saved tab: tapping an area jumps here with its stations.
-  renderNear.auto = () => go("");
+  renderNear.auto = () => go("", false);
   renderNear.show = a => { where.value = a.name; run(a, a.name, "AT"); };
 }
 
