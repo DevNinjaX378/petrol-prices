@@ -118,7 +118,7 @@ function drawFuel() {
 // ---------- saved places ----------
 const locate = () => new Promise((ok, no) => {
   if (!navigator.geolocation) return no(new Error("This browser has no location."));
-  navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }), e => no(new Error("Could not get your location (" + (e.message || "denied") + "). Allow location for this site.")), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }), e => no(new Error(e.code === 1 ? "Location is blocked for this site. On iPhone: Settings, Privacy & Security, Location Services, Safari Websites, While Using the App. Then reload this page." : "Could not get your location (" + (e.message || "no signal") + "). Try again, or type a place or postcode.")), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 });
 const favBox = $("#tab-fav");
 const openArea = a => { showTab("near"); renderNear.show?.(a); };
@@ -238,6 +238,7 @@ function renderNear() {
   nearBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Stations near you"), h("div", { class: "row" }, where, h("button", { class: "primary", onclick: search }, "Search")),
     h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, country), h("div", { style: "flex:0 0 100px" }, radius)), h("div", { class: "actions" }, h("button", { onclick: () => go("") }, "Use my location")), chips, out, verdict, list);
   // Used by the Saved tab: tapping an area jumps here with its stations.
+  renderNear.auto = () => go("");
   renderNear.show = a => { where.value = a.name; run(a, a.name, "AT"); };
 }
 
@@ -274,6 +275,7 @@ function renderAt() {
   load();
 }
 refreshers.at = renderAt;
+refreshers.near = () => renderNear.auto();
 // ---------- trip planner ----------
 const tripBox = $("#tab-trip");
 let tripMode = "trip";

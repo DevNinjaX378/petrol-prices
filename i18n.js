@@ -1,14 +1,14 @@
 // German interface. Text is written in English in the code and translated as it appears on screen:
 // exact phrases first, then patterns for sentences with numbers. Switching language reloads the page.
 const DE = {
-  "Austria": "Österreich", "Nearby": "Nähe", "Trip": "Reise", "Saved": "Gemerkt", "More": "Mehr", "Fuel": "Treibstoff",
+  "Austria": "Österreich", "Around me": "Um mich", "Nearby": "Nähe", "Trip": "Reise", "Saved": "Gemerkt", "More": "Mehr", "Fuel": "Treibstoff",
   "Prices: E-Control Spritpreisrechner. Routes: OSRM. Places: Open-Meteo and Zippopotam. Distances and detour costs are estimates.": "Preise: E-Control Spritpreisrechner. Routen: OSRM. Orte: Open-Meteo und Zippopotam. Entfernungen und Umwegkosten sind Schätzungen.",
   "Sprit – cheapest fuel in Austria": "Sprit – günstigster Treibstoff in Österreich",
   "cheapest in Austria": "günstigste in Österreich", "Directions": "Route", "Share": "Teilen", "Copied": "Kopiert", "Website": "Webseite",
   "Cheapest by state": "Günstigste je Bundesland", "Open 24 h": "24 h geöffnet", "24 h": "24 h", "Pay at pump": "Zahlung an der Zapfsäule", "Show all of Austria": "Ganz Österreich zeigen",
   "Top 20 in Austria": "Top 20 in Österreich", "No 24-hour station in this list.": "Keine 24-Stunden-Tankstelle in dieser Liste.", "Refresh": "Aktualisieren",
   "Checking all of Austria…": "Ganz Österreich wird geprüft…", "No open station with a price found.": "Keine geöffnete Tankstelle mit Preis gefunden.",
-  "Cash": "Bargeld", "debit card": "Bankomatkarte", "credit card": "Kreditkarte", "Pay at the pump, no staff": "Zahlung an der Zapfsäule, ohne Personal", "Self-service": "Selbstbedienung",
+  "Location is blocked for this site. On iPhone: Settings, Privacy & Security, Location Services, Safari Websites, While Using the App. Then reload this page.": "Der Standort ist für diese Seite gesperrt. Auf dem iPhone: Einstellungen, Datenschutz & Sicherheit, Ortungsdienste, Safari-Webseiten, Beim Verwenden der App. Danach die Seite neu laden.", "Cash": "Bargeld", "debit card": "Bankomatkarte", "credit card": "Kreditkarte", "Pay at the pump, no staff": "Zahlung an der Zapfsäule, ohne Personal", "Self-service": "Selbstbedienung",
   "Mon": "Mo", "Tue": "Di", "Wed": "Mi", "Thu": "Do", "Fri": "Fr", "Sat": "Sa", "Sun": "So", "Holiday": "Feiertag", "24 hours": "24 Stunden", "midnight": "Mitternacht",
   "Closed today": "Heute geschlossen", "Open 24 hours": "24 Stunden geöffnet", "Save station": "Tankstelle merken", "Remove from saved": "Aus Gemerkten entfernen",
   "Stations near you": "Tankstellen in deiner Nähe", "Search": "Suchen", "Use my location": "Meinen Standort verwenden", "Cheapest first": "Günstigste zuerst", "Nearest first": "Nächste zuerst",
