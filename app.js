@@ -116,10 +116,20 @@ function drawFuel() {
 }
 
 // ---------- saved places ----------
-const locate = () => new Promise((ok, no) => {
-  if (!navigator.geolocation) return no(new Error("This browser has no location."));
-  navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }), e => no(new Error(e.code === 1 ? "Location is blocked for this site. On iPhone: Settings, Privacy & Security, Location Services, Safari Websites, While Using the App. Then reload this page." : "Could not get your location (" + (e.message || "no signal") + "). Try again, or type a place or postcode.")), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
-});
+const getPos = o => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }), no, o));
+const BLOCKED = "Location is blocked for this site. On iPhone: Settings, Privacy & Security, Location Services, Safari Websites, While Using the App. Then reload this page.";
+// A quick coarse fix first, then a precise one if that fails. The last position is kept so the page can show results at once next time.
+const locate = async () => {
+  if (!navigator.geolocation) throw new Error("This browser has no location.");
+  let p;
+  try { p = await getPos({ enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }); }
+  catch (e) {
+    if (e.code === 1) throw new Error(BLOCKED);
+    try { p = await getPos({ enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }); }
+    catch (e2) { throw new Error(e2.code === 1 ? BLOCKED : "Could not get your location. Try again, or type a place or postcode."); }
+  }
+  S.lastLoc = p; save(); return p;
+};
 const favBox = $("#tab-fav");
 const openArea = a => { showTab("near"); renderNear.show?.(a); };
 const targetRow = (item, price, key) => {
@@ -213,19 +223,24 @@ function renderNear() {
     list.replaceChildren(h("div", { class: "board" }, rows.slice(0, 12).map((s, i) => { const g = gain(s); return stRow(s, { rank: i + 1, best: s === value, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(s.d)} km` + (s === nearest ? "" : g > 0.005 ? `, saves ${p2(g)} € vs nearest` : `, costs ${p2(-g)} € more than nearest`) }); })));
   }
   // Show the stations around a point. label is set when the point came from a typed place; district when it was a Vienna postcode.
+  let runId = 0;
   const run = async (me, label, cc = "AT", district = 0) => {
-    cur = null; last = [me, label, cc, district]; list.replaceChildren(); verdict.replaceChildren(); out.replaceChildren(); drawChips();
+    const id = ++runId; cur = null; last = [me, label, cc, district]; list.replaceChildren(); verdict.replaceChildren(); out.replaceChildren(); drawChips();
     try {
       if (cc !== "AT") return status(out, `Found ${label}. Fuel prices are only available for Austria at the moment.`);
       status(out, "Loading prices…");
       const all = (await api.stationsWithin(me.lat, me.lon, district ? 9 : +radius.value)).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) }));
+      if (id !== runId) return;   // a newer search started while this one was loading
       cur = { all, me, label, district, rows: [] }; filter(); draw();
     } catch (e) { fail(out, e); }
   };
   const go = async typed => {
-    cur = null; list.replaceChildren(); verdict.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you…");
+    cur = null; list.replaceChildren(); verdict.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you… Tap Allow if your browser asks for your location.");
     try {
-      if (!typed) return run(await locate());
+      if (!typed) {
+        const prev = S.lastLoc; if (prev) run(prev, "your last known position");
+        const fix = await locate(); return run(fix, "");
+      }
       const found = await api.geocode(typed, S.settings.country);
       if (!found.length) return status(out, `Could not find "${typed}"${S.settings.country ? " in " + COUNTRIES[S.settings.country] : ""}. Try a town name or a postcode, or change the country.`, true);
       const cc = found[0].cc || S.settings.country || "AT", m = /^1(\d\d)0$/.exec(typed.trim());
