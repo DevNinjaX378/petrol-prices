@@ -205,22 +205,25 @@ function renderNear() {
     const d = cur.district; let rows = cur.all;
     if (d) { const ok = new Set([d, ...(nb ? ADJ[d] || [] : [])].map(viennaPc)); rows = rows.filter(s => ok.has(s.postal)); cur.note = `District ${d} (${viennaPc(d)})` + (nb ? `, with neighbouring districts ${(ADJ[d] || []).join(", ")}` : ""); cur.widened = false; }
     else { const r = +radius.value; rows = rows.filter(s => s.d <= r); cur.widened = !rows.length; if (cur.widened) rows = [...cur.all].sort((a, b) => a.d - b.d).slice(0, 5); cur.note = ""; }
-    cur.rows = rows;
+    cur.rows = rows; cur.pool = d ? rows : cur.all;
   }
   function draw() {
     drawChips(); verdict.replaceChildren(); if (!cur) return list.replaceChildren();
     status(out, cur.widened ? `Nothing within ${radius.value} km, so these are the 5 nearest.` : cur.district && !cur.rows.length ? "No station with a price in these districts." : "");
     if (cur.label) out.prepend(h("div", { class: "row between", style: "margin:8px 0" }, h("div", { class: "sub grow" }, "Around " + cur.label + (cur.note ? ". " + cur.note : "")), h("button", { onclick: e => { const me = cur.me; if (!S.areas.some(a => a.name === me.name)) { S.areas.push({ name: me.name, lat: me.lat, lon: me.lon }); save(); } e.target.textContent = "Saved"; e.target.disabled = true; } }, "Save area")));
-    const base = only24 ? cur.rows.filter(open24) : cur.rows;
-    if (!base.length) return list.replaceChildren(only24 ? h("p", { class: "note" }, "No 24-hour station in this list.") : "");
-    const L = S.calc.litres, nearest = [...base].sort((a, b) => a.d - b.d)[0], cheapest = [...base].sort((a, b) => a.price - b.price)[0], value = [...base].sort((a, b) => tripCost(a, L) - tripCost(b, L))[0];
+    const base = only24 ? cur.rows.filter(open24) : cur.rows, pool = only24 ? cur.pool.filter(open24) : cur.pool;
+    if (!pool.length) return list.replaceChildren(only24 ? h("p", { class: "note" }, "No 24-hour station in this list.") : "");
+    const L = S.calc.litres, nearest = [...pool].sort((a, b) => a.d - b.d)[0], cheapest = [...pool].sort((a, b) => a.price - b.price)[0], value = [...pool].sort((a, b) => tripCost(a, L) - tripCost(b, L))[0];
     const gain = s => tripCost(nearest, L) - tripCost(s, L);
     const rows = [...base].sort((a, b) => sort === "price" ? a.price - b.price || a.d - b.d : sort === "dist" ? a.d - b.d : tripCost(a, L) - tripCost(b, L));
+    const far = pool.filter(s => !base.includes(s) && gain(s) > 0.5).sort((a, b) => gain(b) - gain(a)).slice(0, 5);
+    const row = (s, i) => { const g = gain(s); return stRow(s, { rank: i + 1, best: s === value, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(s.d)} km` + (s === nearest ? "" : g > 0.005 ? `, saves ${p2(g)} € vs nearest` : `, costs ${p2(-g)} € more than nearest`) }); };
     verdict.replaceChildren(h("div", { class: "panel" }, value === nearest
       ? h("div", null, h("b", null, "Worth it? No. "), `${nearest.name} in ${nearest.city} is the nearest station and also the best value. Driving further does not pay.`)
       : h("div", null, h("b", null, `Worth the drive: ${value.name}, ${value.city}. `), `${p1(value.d)} km away. After the fuel for the drive there and back it saves ${p2(gain(value))} € on ${p0(L)} l, compared with the nearest station (${nearest.city}).`)),
       h("div", { class: "row", style: "margin:-4px 0 6px" }, h("label", { style: "margin:0" }, "Litres you will buy"), litres));
-    list.replaceChildren(h("div", { class: "board" }, rows.slice(0, 12).map((s, i) => { const g = gain(s); return stRow(s, { rank: i + 1, best: s === value, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(s.d)} km` + (s === nearest ? "" : g > 0.005 ? `, saves ${p2(g)} € vs nearest` : `, costs ${p2(-g)} € more than nearest`) }); })));
+    list.replaceChildren(h("div", { class: "board" }, rows.slice(0, 12).map(row)),
+      ...(far.length ? [h("h2", { style: "font-size:20px" }, "Further away, still worth the ride"), h("div", { class: "board" }, far.map((s, i) => row(s, rows.slice(0, 12).length + i)))] : []));
   }
   // Show the stations around a point. label is set when the point came from a typed place; district when it was a Vienna postcode.
   let runId = 0;
@@ -229,7 +232,7 @@ function renderNear() {
     try {
       if (cc !== "AT") return status(out, `Found ${label}. Fuel prices are only available for Austria at the moment.`);
       status(out, "Loading prices…");
-      const all = (await api.stationsWithin(me.lat, me.lon, district ? 9 : +radius.value)).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) }));
+      const all = (await api.stationsWithin(me.lat, me.lon, district ? 9 : Math.max(30, +radius.value))).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) }));
       if (id !== runId) return;   // a newer search started while this one was loading
       cur = { all, me, label, district, rows: [] }; filter(); draw();
     } catch (e) { fail(out, e); }
