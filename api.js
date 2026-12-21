@@ -20,6 +20,17 @@ export function makeApi(getSettings, doFetch = (...a) => fetch(...a)) {
       const json = await get(`${ecBase}/search/gas-stations/by-address?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&fuelType=${fuel}&includeClosed=false`, "Price service");
       const list = parseStations(json, fuel); cache.set(key, { at: Date.now(), list }); return list;
     },
+    // Stations within r km. One E-Control query only returns the stations nearest its point, so wide searches ask around a ring of points and merge.
+    async stationsWithin(lat, lon, r) {
+      const pts = [[lat, lon]], kx = 111.32 * Math.cos(lat * Math.PI / 180);
+      const ring = (d, n) => { for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; pts.push([lat + d * Math.cos(t) / 110.574, lon + d * Math.sin(t) / kx]); } };
+      if (r > 6) ring(r * 0.55, 6);
+      if (r > 20) ring(r * 0.95, 10);
+      const res = await Promise.allSettled(pts.map(p => this.stationsAround(p[0], p[1])));
+      const ok = res.filter(x => x.status === "fulfilled").map(x => x.value);
+      if (!ok.length) throw res[0].reason;
+      return mergeStations(ok);
+    },
     // Cheapest stations in all of Austria, and the cheapest of each Bundesland. E-Control answers each region query
     // with only its 10 cheapest, so ask every Bundesland, then dig into the districts of any state that fills more than its share of the top list.
     async austriaBoard(fuel, top = 20) {

@@ -1,5 +1,6 @@
 import { buildRoute, samplePoints, mergeStations, fuelLitres, shortlist, rank, haversineKm } from "./core.js";
 import { makeApi } from "./api.js";
+import { startI18n } from "./i18n.js";
 
 // ---------- small helpers ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -46,7 +47,7 @@ const KEY = "sprit.v1";
 const DEFAULTS = {
   areas: [{ name: "Klosterneuburg", lat: 48.3053, lon: 16.3246 }, { name: "Tulln", lat: 48.3317, lon: 16.0558 }, { name: "Vienna", lat: 48.2082, lon: 16.3738 }],
   stations: [], hist: {},
-  settings: { fuel: "SUP", theme: "terracotta", country: "AT", maps: "apple", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
+  settings: { lang: "en", fuel: "SUP", theme: "terracotta", country: "AT", maps: "apple", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
   car: { tankL: 50, cons: 6.5, reserveL: 5, mode: "full", timeValue: 0, fuelKind: "percent", fuelValue: 40 },
   calc: { litres: 40, here: 1.65, there: 1.6, km: 6 },
   trip: { from: "Vienna", to: "Salzburg" },
@@ -76,9 +77,9 @@ const spark = key => {
 
 const status = (box, text, err) => { box.replaceChildren(text ? h("div", { class: "status" + (err ? " err" : "") }, text) : ""); };
 const fail = (box, e) => status(box, e.message || String(e), true);
-const stationLine = st => [st.address, st.city].filter(Boolean).join(", ");
+const stationLine = st => [st.address, [st.postal, st.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
 const starred = id => S.stations.some(s => s.id === id);
-const toggleStar = (st, after) => { const i = S.stations.findIndex(s => s.id === st.id); if (i >= 0) S.stations.splice(i, 1); else S.stations.push({ id: st.id, name: st.name, address: st.address, city: st.city, lat: st.lat, lon: st.lon }); save(); after?.(); };
+const toggleStar = (st, after) => { const i = S.stations.findIndex(s => s.id === st.id); if (i >= 0) S.stations.splice(i, 1); else S.stations.push({ id: st.id, name: st.name, address: st.address, postal: st.postal, city: st.city, lat: st.lat, lon: st.lon }); save(); after?.(); };
 const starBtn = (st, after) => h("button", { class: "ghost star", "aria-label": starred(st.id) ? "Remove from saved" : "Save station", onclick: e => { toggleStar(st, after); e.target.textContent = starred(st.id) ? "★" : "☆"; } }, starred(st.id) ? "★" : "☆");
 const mapsLink = s => { const m = S.settings.maps; return m === "google" ? `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving` : m === "waze" ? `https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes` : `https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d`; };
 const telLink = t => { const d = String(t).replace(/[^\d+]/g, ""); return "tel:" + (d.startsWith("+") ? d : d.startsWith("43") && d.length > 9 ? "+" + d : d); };
@@ -172,47 +173,70 @@ function renderAddPanels(box) {
 // ---------- nearby ----------
 const nearBox = $("#tab-near");
 const COUNTRIES = { AT: "Austria", DE: "Germany", CH: "Switzerland", IT: "Italy", SI: "Slovenia", CZ: "Czechia", SK: "Slovakia", HU: "Hungary", LI: "Liechtenstein", "": "Anywhere" };
+// Vienna: postcode 1DD0 is district DD. Bordering districts, for searches limited to one Bezirk and its neighbours.
+const ADJ = { 1: [2, 3, 4, 5, 6, 7, 8, 9], 2: [1, 3, 9, 11, 20, 21, 22], 3: [1, 2, 4, 10, 11], 4: [1, 3, 5, 10], 5: [1, 4, 6, 10, 12, 13], 6: [1, 5, 7, 15], 7: [1, 6, 8, 15, 16], 8: [1, 7, 9, 16, 17, 18], 9: [1, 2, 8, 18, 19, 20],
+  10: [3, 4, 5, 11, 12, 23], 11: [2, 3, 10, 22, 23], 12: [5, 10, 13, 14, 15, 23], 13: [12, 14, 23], 14: [13, 15, 16, 17, 12], 15: [6, 7, 12, 14, 16], 16: [7, 8, 14, 15, 17], 17: [8, 16, 18, 19, 14],
+  18: [8, 9, 17, 19], 19: [9, 17, 18, 20, 21], 20: [2, 9, 19, 21], 21: [2, 19, 20, 22], 22: [2, 11, 21], 23: [10, 11, 12, 13] };
+const viennaPc = d => "1" + String(d).padStart(2, "0") + "0";
+const ROAD = 1.35;
+// Total cost of buying L litres at s, starting from the search point and driving there and back.
+const tripCost = (s, L) => { const km = 2 * s.d * ROAD; return L * s.price + km * S.car.cons / 100 * s.price + km / 50 * (S.car.timeValue || 0); };
 function renderNear() {
-  let cur = null, sort = "price", only24 = false;
-  const out = h("div"), list = h("div"), chips = h("div", { class: "chips" });
-  const radius = h("select", { "aria-label": "Radius", onchange: () => cur && cur.rerun() }, [3, 5, 10, 20].map(r => h("option", { value: r, selected: r === 5 }, r + " km")));
-  const where = h("input", { placeholder: "Place or postcode, e.g. 3400 or Tulln", "aria-label": "Place or postcode", autocomplete: "off", enterkeyhint: "search" });
+  let cur = null, last = null, sort = "value", only24 = false, nb = true;
+  const out = h("div"), list = h("div"), chips = h("div", { class: "chips" }), verdict = h("div");
+  const radius = h("select", { "aria-label": "Radius", onchange: () => last && run(...last) }, [3, 5, 10, 20, 30, 50].map(r => h("option", { value: r, selected: r === 10 }, r + " km")));
+  const where = h("input", { placeholder: "Place or postcode, e.g. 3400 or 1210", "aria-label": "Place or postcode", autocomplete: "off", enterkeyhint: "search" });
   const country = h("select", { "aria-label": "Country", onchange: e => { S.settings.country = e.target.value; save(); } }, Object.entries(COUNTRIES).map(([k, v]) => h("option", { value: k, selected: k === S.settings.country }, v)));
-  const drawChips = () => chips.replaceChildren(h("button", { "aria-pressed": String(sort === "price"), onclick: () => { sort = "price"; draw(); } }, "Cheapest first"), h("button", { "aria-pressed": String(sort === "dist"), onclick: () => { sort = "dist"; draw(); } }, "Nearest first"), h("button", { "aria-pressed": String(only24), onclick: () => { only24 = !only24; draw(); } }, "Open 24 h"));
-  function draw() {
-    drawChips(); if (!cur) return list.replaceChildren();
-    const base = only24 ? cur.rows.filter(open24) : cur.rows;
-    if (!base.length) return list.replaceChildren(h("p", { class: "note" }, "No 24-hour station in this list."));
-    const rows = [...base].sort((a, b) => sort === "price" ? a.price - b.price || a.d - b.d : a.d - b.d), cheapest = [...base].sort((a, b) => a.price - b.price)[0], nearest = [...base].sort((a, b) => a.d - b.d)[0];
-    list.replaceChildren(h("div", { class: "board" }, rows.slice(0, 12).map((s, i) => stRow(s, { rank: i + 1, best: s === cheapest, tags: [s === cheapest ? ["Cheapest", 1] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(s.d)} km` + (s !== cheapest ? `, +${p3(s.price - cheapest.price)}` : "") }))));
+  const litres = h("input", { value: String(S.calc.litres).replace(".", ","), inputmode: "decimal", "aria-label": "Litres to buy", style: "width:84px;min-height:36px;padding:4px 8px", oninput: e => { const v = num(e.target.value); if (v > 0) { S.calc.litres = v; save(); draw(); } } });
+  const drawChips = () => chips.replaceChildren(...[h("button", { "aria-pressed": String(sort === "value"), onclick: () => { sort = "value"; draw(); } }, "Best value"), h("button", { "aria-pressed": String(sort === "price"), onclick: () => { sort = "price"; draw(); } }, "Cheapest first"), h("button", { "aria-pressed": String(sort === "dist"), onclick: () => { sort = "dist"; draw(); } }, "Nearest first"), h("button", { "aria-pressed": String(only24), onclick: () => { only24 = !only24; draw(); } }, "Open 24 h"),
+    cur?.district ? h("button", { "aria-pressed": String(nb), onclick: () => { nb = !nb; filter(); draw(); } }, "With neighbouring districts") : null].filter(Boolean));
+  function filter() {
+    if (!cur) return;
+    const d = cur.district; let rows = cur.all;
+    if (d) { const ok = new Set([d, ...(nb ? ADJ[d] || [] : [])].map(viennaPc)); rows = rows.filter(s => ok.has(s.postal)); cur.note = `District ${d} (${viennaPc(d)})` + (nb ? `, with neighbouring districts ${(ADJ[d] || []).join(", ")}` : ""); cur.widened = false; }
+    else { const r = +radius.value; rows = rows.filter(s => s.d <= r); cur.widened = !rows.length; if (cur.widened) rows = [...cur.all].sort((a, b) => a.d - b.d).slice(0, 5); cur.note = ""; }
+    cur.rows = rows;
   }
-  // Show the stations around a point. label is set when the point came from a typed place.
-  const run = async (me, label, cc = "AT") => {
-    cur = null; list.replaceChildren(); out.replaceChildren(); drawChips();
+  function draw() {
+    drawChips(); verdict.replaceChildren(); if (!cur) return list.replaceChildren();
+    status(out, cur.widened ? `Nothing within ${radius.value} km, so these are the 5 nearest.` : cur.district && !cur.rows.length ? "No station with a price in these districts." : "");
+    if (cur.label) out.prepend(h("div", { class: "row between", style: "margin:8px 0" }, h("div", { class: "sub grow" }, "Around " + cur.label + (cur.note ? ". " + cur.note : "")), h("button", { onclick: e => { const me = cur.me; if (!S.areas.some(a => a.name === me.name)) { S.areas.push({ name: me.name, lat: me.lat, lon: me.lon }); save(); } e.target.textContent = "Saved"; e.target.disabled = true; } }, "Save area")));
+    const base = only24 ? cur.rows.filter(open24) : cur.rows;
+    if (!base.length) return list.replaceChildren(only24 ? h("p", { class: "note" }, "No 24-hour station in this list.") : "");
+    const L = S.calc.litres, nearest = [...base].sort((a, b) => a.d - b.d)[0], cheapest = [...base].sort((a, b) => a.price - b.price)[0], value = [...base].sort((a, b) => tripCost(a, L) - tripCost(b, L))[0];
+    const gain = s => tripCost(nearest, L) - tripCost(s, L);
+    const rows = [...base].sort((a, b) => sort === "price" ? a.price - b.price || a.d - b.d : sort === "dist" ? a.d - b.d : tripCost(a, L) - tripCost(b, L));
+    verdict.replaceChildren(h("div", { class: "panel" }, value === nearest
+      ? h("div", null, h("b", null, "Worth it? No. "), `${nearest.name} in ${nearest.city} is the nearest station and also the best value. Driving further does not pay.`)
+      : h("div", null, h("b", null, `Worth the drive: ${value.name}, ${value.city}. `), `${p1(value.d)} km away. After the fuel for the drive there and back it saves ${p2(gain(value))} € on ${p0(L)} l, compared with the nearest station (${nearest.city}).`)),
+      h("div", { class: "row", style: "margin:-4px 0 6px" }, h("label", { style: "margin:0" }, "Litres you will buy"), litres));
+    list.replaceChildren(h("div", { class: "board" }, rows.slice(0, 12).map((s, i) => { const g = gain(s); return stRow(s, { rank: i + 1, best: s === value, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(s.d)} km` + (s === nearest ? "" : g > 0.005 ? `, saves ${p2(g)} € vs nearest` : `, costs ${p2(-g)} € more than nearest`) }); })));
+  }
+  // Show the stations around a point. label is set when the point came from a typed place; district when it was a Vienna postcode.
+  const run = async (me, label, cc = "AT", district = 0) => {
+    cur = null; last = [me, label, cc, district]; list.replaceChildren(); verdict.replaceChildren(); out.replaceChildren(); drawChips();
     try {
       if (cc !== "AT") return status(out, `Found ${label}. Fuel prices are only available for Austria at the moment.`);
       status(out, "Loading prices…");
-      const all = (await api.stationsAround(me.lat, me.lon)).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) }));
-      const rerun = () => { const r = +radius.value; let rows = all.filter(s => s.d <= r); const widened = !rows.length; if (widened) rows = [...all].sort((a, b) => a.d - b.d).slice(0, 5); cur.rows = rows; cur.widened = widened; head(); draw(); };
-      cur = { rerun, rows: [] };
-      const head = () => { status(out, cur.widened ? `Nothing within ${radius.value} km, so these are the 5 nearest.` : ""); if (label) out.prepend(h("div", { class: "row between", style: "margin:8px 0" }, h("div", { class: "sub grow" }, "Around " + label), h("button", { onclick: e => { if (!S.areas.some(a => a.name === me.name)) { S.areas.push({ name: me.name, lat: me.lat, lon: me.lon }); save(); } e.target.textContent = "Saved"; e.target.disabled = true; } }, "Save area"))); };
-      rerun();
+      const all = (await api.stationsWithin(me.lat, me.lon, district ? 9 : +radius.value)).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) }));
+      cur = { all, me, label, district, rows: [] }; filter(); draw();
     } catch (e) { fail(out, e); }
   };
   const go = async typed => {
-    cur = null; list.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you…");
+    cur = null; list.replaceChildren(); verdict.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you…");
     try {
       if (!typed) return run(await locate());
       const found = await api.geocode(typed, S.settings.country);
       if (!found.length) return status(out, `Could not find "${typed}"${S.settings.country ? " in " + COUNTRIES[S.settings.country] : ""}. Try a town name or a postcode, or change the country.`, true);
-      run(found[0], found[0].label, found[0].cc || S.settings.country || "AT");
+      const cc = found[0].cc || S.settings.country || "AT", m = /^1(\d\d)0$/.exec(typed.trim());
+      run(found[0], found[0].label, cc, m && cc === "AT" && ADJ[+m[1]] ? +m[1] : 0);
     } catch (e) { fail(out, e); }
   };
-  const search = () => { const t = where.value.trim(); if (t) go(t); else status(out, "Type a place or postcode first, or use Use my location.", true); };
+  const search = () => { const t = where.value.trim(); if (t) go(t); else status(out, "Type a place or postcode first, or tap Use my location.", true); };
   where.addEventListener("keydown", e => { if (e.key === "Enter") search(); });
   drawChips();
   nearBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Stations near you"), h("div", { class: "row" }, where, h("button", { class: "primary", onclick: search }, "Search")),
-    h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, country), h("div", { style: "flex:0 0 100px" }, radius)), h("div", { class: "actions" }, h("button", { onclick: () => go("") }, "Use my location")), chips, out, list);
+    h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, country), h("div", { style: "flex:0 0 100px" }, radius)), h("div", { class: "actions" }, h("button", { onclick: () => go("") }, "Use my location")), chips, out, verdict, list);
   // Used by the Saved tab: tapping an area jumps here with its stations.
   renderNear.show = a => { where.value = a.name; run(a, a.name, "AT"); };
 }
@@ -357,11 +381,12 @@ const moreBox = $("#tab-more");
 function renderMore() {
   const s = S.settings, out = h("div"), box = h("textarea", { rows: 6, "aria-label": "Backup text", spellcheck: "false" });
   const maps = h("select", { "aria-label": "Directions app", onchange: e => { s.maps = e.target.value; save(); } }, [["apple", "Apple Maps"], ["google", "Google Maps"], ["waze", "Waze"]].map(([k, v]) => h("option", { value: k, selected: k === s.maps }, v)));
+  const lang = h("select", { "aria-label": "Language", onchange: e => { s.lang = e.target.value; save(); location.reload(); } }, [["en", "English"], ["de", "Deutsch"]].map(([k, v]) => h("option", { value: k, selected: k === s.lang }, v)));
   const base = h("input", { value: s.ecBase, "aria-label": "Price service address", autocapitalize: "off", spellcheck: "false" });
   base.addEventListener("change", () => { s.ecBase = base.value.trim().replace(/\/$/, "") || DEFAULTS.settings.ecBase; save(); });
   const themes = h("div", { class: "themes" }), drawThemes = () => themes.replaceChildren(...Object.entries(THEMES).map(([k, [name, bg, acc]]) => h("button", { class: "swatch", "aria-pressed": String(s.theme === k), onclick: () => { s.theme = k; save(); applyTheme(); drawThemes(); } }, h("span", { class: "dots" }, h("i", { style: `background:${bg}` }), h("i", { style: `background:${acc}` })), name)));
   drawThemes();
-  moreBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Colours"), h("div", { class: "panel" }, themes), h("h2", null, "Settings"), h("div", { class: "panel" }, field("Directions open in", maps), h("div", { style: "height:10px" }), field("Price service address (change only if you use a proxy)", base),
+  moreBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Colours"), h("div", { class: "panel" }, themes), h("h2", null, "Settings"), h("div", { class: "panel" }, field("Language", lang), h("div", { style: "height:10px" }), field("Directions open in", maps), h("div", { style: "height:10px" }), field("Price service address (change only if you use a proxy)", base),
     h("div", { class: "actions" }, h("button", { onclick: async () => { status(out, "Testing…"); try { const l = await api.stationsAround(48.2082, 16.3738); status(out, `Works: ${l.length} stations with a price near Vienna.`); } catch (e) { fail(out, e); } } }, "Test connection")), out),
     h("h2", null, "How Austrian prices work"), h("div", { class: "panel" }, h("p", { style: "margin:0 0 8px" }, "Stations may raise prices only once a day, at 12:00. They can lower them at any time. The rule is in force until the end of 2028."),
       h("p", { class: "sub", style: "margin:0" }, "Prices come from E-Control, the same source as the official Spritpreisrechner. Opening hours follow Austrian public holidays. Price history and the daily trend build up each time you open the app.")),
@@ -372,3 +397,4 @@ function renderMore() {
 function field(label, input) { return h("div", { class: "field" }, h("label", null, label), input); }
 function start() { drawFuel(); for (const t of Object.keys(loaded)) delete loaded[t]; renderNear(); renderTrip(); renderMore(); showTab(currentTab()); }
 start();
+startI18n(S.settings.lang);
