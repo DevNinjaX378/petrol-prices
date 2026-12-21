@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Sprit – Austrian fuel prices and trip stops</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Sprit</h1>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="fav" aria-selected="true">Favorites</button>
+    <button role="tab" data-tab="near" aria-selected="false">Near me</button>
+    <button role="tab" data-tab="trip" aria-selected="false">Trip</button>
+    <button role="tab" data-tab="more" aria-selected="false">More</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-fav" role="tabpanel"></section>
+  <section id="tab-near" role="tabpanel" hidden></section>
+  <section id="tab-trip" role="tabpanel" hidden></section>
+  <section id="tab-more" role="tabpanel" hidden></section>
+</main>
+<footer>Prices: E-Control Spritpreisrechner. Routes: OSRM. Places: Open-Meteo geocoding. Distances and detour costs are estimates.</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
