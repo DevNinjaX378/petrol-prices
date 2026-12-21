@@ -1,6 +1,8 @@
 // Network layer: E-Control prices, Open-Meteo geocoding, OSRM routing. Pass a fetch to test it offline.
 import { parseStations, mergeStations } from "./core.js";
 
+export const STATES = { 1: "Burgenland", 2: "Kärnten", 3: "Niederösterreich", 4: "Oberösterreich", 5: "Salzburg", 6: "Steiermark", 7: "Tirol", 8: "Vorarlberg", 9: "Wien" };
+
 export function makeApi(getSettings, doFetch = (...a) => fetch(...a)) {
   const cache = new Map(), TTL = 5 * 60 * 1000;
   const get = async (url, what) => {
@@ -11,35 +13,47 @@ export function makeApi(getSettings, doFetch = (...a) => fetch(...a)) {
   };
   const enc = encodeURIComponent;
   return {
+    clear() { cache.clear(); },
     async stationsAround(lat, lon) {
       const { ecBase, fuel } = getSettings(), key = fuel + lat.toFixed(3) + lon.toFixed(3), hit = cache.get(key);
       if (hit && Date.now() - hit.at < TTL) return hit.list;
       const json = await get(`${ecBase}/search/gas-stations/by-address?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&fuelType=${fuel}&includeClosed=false`, "Price service");
       const list = parseStations(json, fuel); cache.set(key, { at: Date.now(), list }); return list;
     },
-    // Cheapest stations in all of Austria. E-Control answers each region query with only its 10 cheapest,
-    // so ask every Bundesland, then dig into the districts of any state that fills more than its share of the top list.
-    async cheapestAustria(fuel, top = 20) {
-      const { ecBase } = getSettings(), key = "AT" + fuel + top, hit = cache.get(key);
-      if (hit && Date.now() - hit.at < TTL) return hit.list;
+    // Cheapest stations in all of Austria, and the cheapest of each Bundesland. E-Control answers each region query
+    // with only its 10 cheapest, so ask every Bundesland, then dig into the districts of any state that fills more than its share of the top list.
+    async austriaBoard(fuel, top = 20) {
+      const { ecBase } = getSettings(), key = "ATB" + fuel + top, hit = cache.get(key);
+      if (hit && Date.now() - hit.at < TTL) return hit.v;
       const region = async (code, type) => parseStations(await get(`${ecBase}/search/gas-stations/by-region?code=${code}&type=${type}&fuelType=${fuel}&includeClosed=false`, "Price service"), fuel);
-      const states = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => region(c, "BL").then(l => ({ c, l }))));
-      let all = mergeStations(states.map(s => s.l));
+      const states = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => region(c, "BL").then(l => ({ code: c, name: STATES[c], list: l.sort((a, b) => a.price - b.price) }))));
+      let all = mergeStations(states.map(s => s.list));
       const cut = () => [...all].sort((a, b) => a.price - b.price)[top - 1]?.price ?? Infinity;
-      const full = states.filter(s => s.l.length >= 10 && Math.max(...s.l.map(x => x.price)) <= cut());
+      const full = states.filter(s => s.list.length >= 10 && Math.max(...s.list.map(x => x.price)) <= cut());
       if (full.length) {
         const regions = await get(`${ecBase}/regions`, "Price service");
-        const subs = full.flatMap(s => (regions.find(r => r.code === s.c)?.subRegions || []).map(r => r.code));
+        const subs = full.flatMap(s => (regions.find(r => r.code === s.code)?.subRegions || []).map(r => r.code));
         for (let i = 0; i < subs.length; i += 6) all = mergeStations([all, ...(await Promise.all(subs.slice(i, i + 6).map(c => region(c, "PB"))))]);
       }
-      const list = all.sort((a, b) => a.price - b.price || a.name.localeCompare(b.name)).slice(0, top);
-      cache.set(key, { at: Date.now(), list }); return list;
+      const v = { top: all.sort((a, b) => a.price - b.price || a.name.localeCompare(b.name)).slice(0, top), states: states.filter(s => s.list.length), at: Date.now() };
+      cache.set(key, { at: Date.now(), v }); return v;
     },
-    async geocode(name) {
-      const base = `https://geocoding-api.open-meteo.com/v1/search?name=${enc(name)}&count=6&language=en&format=json`;
-      let j = await get(base + "&countryCode=AT", "Place search");
-      if (!j.results?.length) j = await get(base, "Place search");
-      return (j.results || []).map(r => ({ name: r.name, label: [r.name, r.admin1, r.country_code && r.country_code !== "AT" ? r.country : ""].filter(Boolean).join(", "), lat: r.latitude, lon: r.longitude }));
+    async cheapestAustria(fuel, top = 20) { return (await this.austriaBoard(fuel, top)).top; },
+    // country: "AT", "DE" ... limits the search to that country; "" searches everywhere; undefined means Austria.
+    // Postcodes go to Zippopotam (Open-Meteo does not know them); everything else to Open-Meteo.
+    async geocode(name, country) {
+      const cc = country === undefined ? "AT" : country, q = name.trim();
+      if (cc && /^\d{3,6}$/.test(q)) {
+        let z = null;
+        try { const r = await doFetch(`https://api.zippopotam.us/${cc.toLowerCase()}/${q}`); if (r.ok) z = await r.json(); } catch { /* fall through to place search */ }
+        const pl = (z?.places || []).filter(p => p.latitude && p.longitude);
+        if (pl.length) {
+          const lat = pl.reduce((s, p) => s + +p.latitude, 0) / pl.length, lon = pl.reduce((s, p) => s + +p.longitude, 0) / pl.length;
+          return [{ name: q, cc, label: `${q} ${pl.slice(0, 3).map(p => p["place name"]).join(", ")}`, lat, lon }];
+        }
+      }
+      const j = await get(`https://geocoding-api.open-meteo.com/v1/search?name=${enc(q)}&count=6&language=en&format=json${cc ? "&countryCode=" + cc : ""}`, "Place search");
+      return (j.results || []).map(r => ({ name: r.name, cc: r.country_code, label: [r.name, r.admin1, r.country_code && r.country_code !== "AT" ? r.country : ""].filter(Boolean).join(", "), lat: r.latitude, lon: r.longitude }));
     },
     async route(from, to) {
       const j = await get(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`, "Routing");

@@ -41,7 +41,10 @@ export function parseStations(json, fuel = "SUP") {
   return (Array.isArray(json) ? json : []).map(s => {
     const p = (s.prices || []).find(x => x.fuelType === fuel && x.amount > 0), l = s.location || {};
     if (!p || s.open === false || typeof l.latitude !== "number" || typeof l.longitude !== "number") return null;
-    return { id: s.id, name: s.name || "Station", address: l.address || "", city: l.city || "", postal: l.postalCode || "", lat: l.latitude, lon: l.longitude, price: p.amount, open: s.open !== false };
+    const o = s.offerInformation || {}, pay = s.paymentMethods || {}, ct = s.contact || {};
+    return { id: s.id, name: (s.name || "Station").trim(), address: l.address || "", city: l.city || "", postal: l.postalCode || "", lat: l.latitude, lon: l.longitude, price: p.amount, open: s.open !== false,
+      hours: (s.openingHours || []).map(x => ({ day: x.day, from: x.from, to: x.to })), tel: ct.telephone || "", web: ct.website || "", unattended: !!o.unattended, selfService: !!o.selfService,
+      pay: { cash: !!pay.cash, debit: !!pay.debitCard, credit: !!pay.creditCard } };
   }).filter(Boolean);
 }
 export const mergeStations = lists => { const m = new Map(); for (const l of lists) for (const s of l) m.set(s.id, s); return [...m.values()]; };

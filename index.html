@@ -4,29 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Sprit – Austrian fuel prices and trip stops</title>
+<title>Sprit – cheapest fuel in Austria</title>
 <script>try{var t=JSON.parse(localStorage.getItem("sprit.v1")||"{}").settings.theme;if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Public+Sans:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>Sprit</h1>
-  <nav id="tabs" role="tablist">
-    <button role="tab" data-tab="fav" aria-selected="true">Favorites</button>
-    <button role="tab" data-tab="near" aria-selected="false">Near me</button>
-    <button role="tab" data-tab="at" aria-selected="false">Austria</button>
-    <button role="tab" data-tab="trip" aria-selected="false">Trip</button>
-    <button role="tab" data-tab="more" aria-selected="false">More</button>
-  </nav>
+  <h1>Sprit<sup>9</sup></h1>
+  <div id="fuel" class="seg" role="group" aria-label="Fuel"></div>
 </header>
 <main>
-  <section id="tab-fav" role="tabpanel"></section>
+  <section id="tab-at" role="tabpanel"></section>
   <section id="tab-near" role="tabpanel" hidden></section>
-  <section id="tab-at" role="tabpanel" hidden></section>
   <section id="tab-trip" role="tabpanel" hidden></section>
+  <section id="tab-fav" role="tabpanel" hidden></section>
   <section id="tab-more" role="tabpanel" hidden></section>
+  <footer>Prices: E-Control Spritpreisrechner. Routes: OSRM. Places: Open-Meteo and Zippopotam. Distances and detour costs are estimates.</footer>
 </main>
-<footer>Prices: E-Control Spritpreisrechner. Routes: OSRM. Places: Open-Meteo geocoding. Distances and detour costs are estimates.</footer>
+<nav id="tabs" role="tablist">
+  <button role="tab" data-tab="at" aria-selected="true">Austria</button>
+  <button role="tab" data-tab="near" aria-selected="false">Nearby</button>
+  <button role="tab" data-tab="trip" aria-selected="false">Trip</button>
+  <button role="tab" data-tab="fav" aria-selected="false">Saved</button>
+  <button role="tab" data-tab="more" aria-selected="false">More</button>
+</nav>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -15,15 +15,40 @@ const num = v => { const n = parseFloat(String(v).replace(",", ".")); return Num
 const nf = (d) => new Intl.NumberFormat("de-AT", { minimumFractionDigits: d, maximumFractionDigits: d });
 const p3 = n => nf(3).format(n), p2 = n => nf(2).format(n), p1 = n => nf(1).format(n), p0 = n => nf(0).format(n);
 const hm = min => { const m = Math.round(min); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`; };
-const mapsLink = s => `https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d`;
+
+// A pump price as on an Austrian pylon: 1,55 with the third decimal raised.
+const pr = (v, big) => { const [i, f] = v.toFixed(3).split("."); return h("span", { class: "pr" + (big ? " big" : "") }, i + "," + f.slice(0, 2), h("sup", null, f[2]), h("small", null, "€/l")); };
+
+// ---------- Austrian time: opening hours know about public holidays ----------
+const TZ = "Europe/Vienna", DAYK = { Mon: "MO", Tue: "DI", Wed: "MI", Thu: "DO", Fri: "FR", Sat: "SA", Sun: "SO" };
+const viennaNow = (d = new Date()) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" }).formatToParts(d).map(x => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, hh: +p.hour, mm: +p.minute, wd: p.weekday, iso: `${p.year}-${p.month}-${p.day}` };
+};
+const easter = y => { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), k = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), j = c % 4, l = (32 + 2 * e + 2 * i - k - j) % 7, m = Math.floor((a + 11 * k + 22 * l) / 451), t = k + l - 7 * m + 114; return Date.UTC(y, Math.floor(t / 31) - 1, (t % 31) + 1); };
+const isHoliday = (y, m, d) => { const t = Date.UTC(y, m - 1, d); return [[1, 1], [1, 6], [5, 1], [8, 15], [10, 26], [11, 1], [12, 8], [12, 25], [12, 26]].some(([mm, dd]) => mm === m && dd === d) || [1, 39, 50, 60].some(o => easter(y) + o * 864e5 === t); };
+const toMin = t => { const [a, b] = t.split(":").map(Number); return a * 60 + b; };
+const open24 = s => !!s.hours?.length && s.hours.every(x => x.from === "00:00" && x.to === "24:00");
+function todayHours(s, now = viennaNow()) {
+  const key = isHoliday(now.y, now.m, now.d) ? "FE" : DAYK[now.wd], row = (s.hours || []).find(x => x.day === key);
+  if (!s.hours?.length) return { text: "" };
+  if (!row) return { text: "Closed today", row };
+  const f = toMin(row.from), t = toMin(row.to), cur = now.hh * 60 + now.mm;
+  if (f === 0 && t === 1440) return { text: "Open 24 hours", row };
+  if (cur >= f && cur < t) return { text: "Open until " + (row.to === "24:00" ? "midnight" : row.to), row };
+  return { text: `Hours today ${row.from} to ${row.to}`, row };
+}
+const DAYNAMES = { MO: "Mon", DI: "Tue", MI: "Wed", DO: "Thu", FR: "Fri", SA: "Sat", SO: "Sun", FE: "Holiday" };
+const noonNote = () => { const n = viennaNow(); return n.hh < 12 ? `Stations may raise prices only at 12:00, and can lower them any time. Next possible rise: today in ${hm((11 - n.hh) * 60 + 60 - n.mm)}.` : "Stations may raise prices only at 12:00, and can lower them any time. Next possible rise: tomorrow at noon."; };
 
 // ---------- saved state ----------
 const KEY = "sprit.v1";
 const DEFAULTS = {
   areas: [{ name: "Klosterneuburg", lat: 48.3053, lon: 16.3246 }, { name: "Tulln", lat: 48.3317, lon: 16.0558 }, { name: "Vienna", lat: 48.2082, lon: 16.3738 }],
-  stations: [],
-  settings: { fuel: "SUP", atFuel: "SUP", theme: "terracotta", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
+  stations: [], hist: {},
+  settings: { fuel: "SUP", theme: "terracotta", country: "AT", maps: "apple", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
   car: { tankL: 50, cons: 6.5, reserveL: 5, mode: "full", timeValue: 0, fuelKind: "percent", fuelValue: 40 },
+  calc: { litres: 40, here: 1.65, there: 1.6, km: 6 },
   trip: { from: "Vienna", to: "Salzburg" },
 };
 const merge = (a, b) => { const o = Array.isArray(a) ? [...(b ?? a)] : { ...a }; if (!Array.isArray(a)) for (const k of Object.keys(b || {})) o[k] = a[k] && typeof a[k] === "object" && !Array.isArray(a[k]) ? merge(a[k], b[k]) : b[k]; return o; };
@@ -31,147 +56,206 @@ let S;
 try { S = merge(DEFAULTS, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { S = merge(DEFAULTS, {}); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private mode: keep working without saving */ } };
 const api = makeApi(() => S.settings);
-const THEMES = { terracotta: ["Terracotta", "#f7f0e4", "#b4532f"], clay: ["Clay (dark)", "#1f1611", "#e08a62"], green: ["Green", "#eef7f0", "#0b6b34"], blue: ["Blue", "#eef3f8", "#1f5f99"], graphite: ["Graphite", "#f3f3f1", "#2b2b2b"], auto: ["Match my phone", "#f7f0e4", "#e08a62"] };
+const THEMES = { terracotta: ["Terracotta", "#f4ead9", "#b4532f"], clay: ["Clay (dark)", "#1d1510", "#e08a62"], green: ["Green", "#eaf4ec", "#0b6b34"], blue: ["Blue", "#eaf0f6", "#1f5f99"], graphite: ["Graphite", "#f1f1ee", "#2b2b2b"], auto: ["Match my phone", "#f4ead9", "#e08a62"] };
 const applyTheme = () => { document.documentElement.dataset.theme = THEMES[S.settings.theme] ? S.settings.theme : "terracotta"; };
 applyTheme();
 const FUELS = { SUP: "Super 95", DIE: "Diesel" };
 
+// Price history, one value per day, kept for 45 days. It builds up as the app is opened.
+const rec = (key, price) => { const hs = (S.hist[key] ||= {}); hs[viennaNow().iso] = price; const ks = Object.keys(hs).sort(); while (ks.length > 45) delete hs[ks.shift()]; save(); };
+const trend = (key, price) => {
+  const hs = S.hist[key] || {}, today = viennaNow().iso, ks = Object.keys(hs).filter(k => k < today).sort(); if (!ks.length) return "";
+  const d = (price - hs[ks.at(-1)]) * 100, day = ks.at(-1).slice(8) + "." + ks.at(-1).slice(5, 7) + ".";
+  return Math.abs(d) < 0.05 ? `Same as ${day}` : `${d > 0 ? "Up" : "Down"} ${p1(Math.abs(d))} ct since ${day}`;
+};
+const spark = key => {
+  const hs = S.hist[key] || {}, ks = Object.keys(hs).sort().slice(-21); if (ks.length < 2) return null;
+  const v = ks.map(k => hs[k]), lo = Math.min(...v), hi = Math.max(...v), W = 88, H = 26;
+  return svg("svg", { class: "spark", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Price over ${ks.length} days` }, svg("polyline", { points: v.map((x, i) => `${(i / (v.length - 1) * W).toFixed(1)},${(H - 2 - (x - lo) / (hi - lo || 1) * (H - 4)).toFixed(1)}`).join(" "), fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+};
+
 const status = (box, text, err) => { box.replaceChildren(text ? h("div", { class: "status" + (err ? " err" : "") }, text) : ""); };
 const fail = (box, e) => status(box, e.message || String(e), true);
+const stationLine = st => [st.address, st.city].filter(Boolean).join(", ");
 const starred = id => S.stations.some(s => s.id === id);
 const toggleStar = (st, after) => { const i = S.stations.findIndex(s => s.id === st.id); if (i >= 0) S.stations.splice(i, 1); else S.stations.push({ id: st.id, name: st.name, address: st.address, city: st.city, lat: st.lat, lon: st.lon }); save(); after?.(); };
-const starBtn = (st, after) => h("button", { class: "ghost star", "aria-label": starred(st.id) ? "Remove from favorites" : "Add to favorites", onclick: e => { toggleStar(st, after); e.target.textContent = starred(st.id) ? "★" : "☆"; } }, starred(st.id) ? "★" : "☆");
-const stationLine = st => [st.address, st.city].filter(Boolean).join(", ");
+const starBtn = (st, after) => h("button", { class: "ghost star", "aria-label": starred(st.id) ? "Remove from saved" : "Save station", onclick: e => { toggleStar(st, after); e.target.textContent = starred(st.id) ? "★" : "☆"; } }, starred(st.id) ? "★" : "☆");
+const mapsLink = s => { const m = S.settings.maps; return m === "google" ? `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving` : m === "waze" ? `https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes` : `https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d`; };
+const telLink = t => { const d = String(t).replace(/[^\d+]/g, ""); return "tel:" + (d.startsWith("+") ? d : d.startsWith("43") && d.length > 9 ? "+" + d : d); };
 
-// ---------- tabs ----------
-for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => {
-  for (const x of document.querySelectorAll("#tabs button")) x.setAttribute("aria-selected", String(x === b));
-  for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== "tab-" + b.dataset.tab;
-  if (b.dataset.tab === "at" && atLoaded !== S.settings.atFuel) renderAt.load?.();
-});
-
-// ---------- favorites ----------
-const favBox = $("#tab-fav");
-async function renderFav() {
-  const msg = h("div"), areasBox = h("div"), stBox = h("div"), addBox = h("div");
-  favBox.replaceChildren(
-    h("div", { class: "row" }, h("h2", { class: "grow" }, `Favorite areas · ${FUELS[S.settings.fuel]}`), h("button", { onclick: renderFav }, "Refresh")), msg, areasBox,
-    h("h2", null, "Favorite stations"), stBox, addBox);
-  renderAddPanels(addBox);
-  const areaRes = await Promise.allSettled(S.areas.map(a => api.stationsAround(a.lat, a.lon)));
-  const stRes = await Promise.allSettled(S.stations.map(s => api.stationsAround(s.lat, s.lon)));
-  const cheapestOf = r => r.status === "fulfilled" && r.value.length ? [...r.value].sort((a, b) => a.price - b.price)[0] : null;
-  const prices = [...areaRes.map(cheapestOf).filter(Boolean).map(x => x.price), ...stRes.map((r, i) => r.status === "fulfilled" ? r.value.find(x => x.id === S.stations[i].id) : null).filter(Boolean).map(x => x.price)];
-  const lowest = prices.length ? Math.min(...prices) : null;
-  const firstErr = [...areaRes, ...stRes].find(r => r.status === "rejected");
-  if (firstErr) fail(msg, firstErr.reason);
-  areasBox.replaceChildren(...(S.areas.length ? S.areas.map((a, i) => {
-    const r = areaRes[i], list = r.status === "fulfilled" ? [...r.value].sort((x, y) => x.price - y.price) : [], best = list[0];
-    return h("div", { class: "card" + (best && best.price === lowest ? " best" : "") },
-      h("div", { class: "row top" }, h("div", { class: "grow" }, h("h3", null, a.name),
-        best ? h("div", { class: "sub" }, best.name, " · ", stationLine(best)) : h("div", { class: "sub" }, r.status === "rejected" ? "No answer" : "No open station with a price")),
-        best ? h("div", { class: "price" }, p3(best.price), h("small", null, " €/l")) : null,
-        h("button", { class: "ghost", "aria-label": "Remove " + a.name, onclick: () => { S.areas.splice(i, 1); save(); renderFav(); } }, "✕")),
-      best ? h("div", { class: "row", style: "margin-top:6px" }, best.price === lowest ? h("span", { class: "chip good" }, "Cheapest of your favorites") : null,
-        h("span", { class: "sub grow" }, list.length > 1 ? `Next: ${list.slice(1, 3).map(x => p3(x.price) + " " + x.name).join(" · ")}` : ""), starBtn(best, renderFav), h("a", { class: "btn", href: mapsLink(best), target: "_blank", rel: "noopener" }, "Go")) : null);
-  }) : [h("p", { class: "sub" }, "No areas yet. Add one below.")]));
-  stBox.replaceChildren(...(S.stations.length ? S.stations.map((s, i) => {
-    const r = stRes[i], cur = r.status === "fulfilled" ? r.value.find(x => x.id === s.id) : null;
-    return h("div", { class: "card" + (cur && cur.price === lowest ? " best" : "") },
-      h("div", { class: "row top" }, h("div", { class: "grow" }, h("h3", null, s.name), h("div", { class: "sub" }, stationLine(s))),
-        cur ? h("div", { class: "price" }, p3(cur.price), h("small", null, " €/l")) : h("div", { class: "sub" }, r.status === "rejected" ? "No answer" : "No price now"),
-        h("button", { class: "ghost", "aria-label": "Remove " + s.name, onclick: () => { S.stations.splice(i, 1); save(); renderFav(); } }, "✕")),
-      h("div", { class: "row", style: "margin-top:6px" }, cur && lowest != null ? (cur.price === lowest ? h("span", { class: "chip good" }, "Cheapest of your favorites") : h("span", { class: "chip" }, "+" + p3(cur.price - lowest) + " vs cheapest")) : null,
-        h("span", { class: "grow" }), h("a", { class: "btn", href: mapsLink(s), target: "_blank", rel: "noopener" }, "Go")));
-  }) : [h("p", { class: "sub" }, "No stations yet. Star one in an area card, in Near me, or in a trip result, or search below.")]));
+// One station row. Tap it to open hours, payment, phone and directions.
+function stRow(s, o = {}) {
+  const hrs = todayHours(s), more = h("div", { class: "st-more", hidden: true });
+  const fill = () => more.replaceChildren(
+    s.hours?.length ? h("dl", null, ["MO", "DI", "MI", "DO", "FR", "SA", "SO", "FE"].map(k => { const r = s.hours.find(x => x.day === k); return r ? [h("dt", null, DAYNAMES[k]), h("dd", null, r.from === "00:00" && r.to === "24:00" ? "24 hours" : `${r.from} to ${r.to}`)] : null; })) : null,
+    h("div", null, [s.unattended ? "Pay at the pump, no staff" : s.selfService ? "Self-service" : null, (["Cash", "debit card", "credit card"].filter((_, i) => [s.pay?.cash, s.pay?.debit, s.pay?.credit][i]).join(", ") || null)].filter(Boolean).join(". ")),
+    s.tel || s.web ? h("div", { style: "margin-top:6px" }, s.tel ? h("a", { href: telLink(s.tel) }, "Call " + s.tel.replace(/^43(?=\d{9,})/, "+43 ")) : null, s.tel && s.web ? "  " : null, s.web ? h("a", { href: /^https?:/.test(s.web) ? s.web : "https://" + s.web, target: "_blank", rel: "noopener" }, "Website") : null) : null,
+    h("div", { class: "actions" }, h("a", { class: "btn go", href: mapsLink(s), target: "_blank", rel: "noopener" }, "Directions"), starBtn(s, o.afterStar),
+      h("button", { class: "ghost", onclick: async e => { const t = `${s.name}, ${stationLine(s)}: ${p3(s.price)} €/l`; try { navigator.share ? await navigator.share({ text: t, url: mapsLink(s) }) : (await navigator.clipboard.writeText(t), e.target.textContent = "Copied"); } catch { /* cancelled */ } } }, "Share")));
+  const main = h("button", { class: "st-main", "aria-expanded": "false", onclick: () => { const opening = more.hidden; if (opening && !more.firstChild) fill(); more.hidden = !opening; main.setAttribute("aria-expanded", String(opening)); } },
+    o.rank != null ? h("span", { class: "rk" }, o.rank) : null,
+    h("span", { class: "who", style: o.rank == null ? "grid-column:1/3" : "" }, h("b", null, s.name), h("span", { class: "sub" }, stationLine(s)),
+      h("span", null, o.tags?.map(t => h("span", { class: "tag" + (t[1] ? " hot" : "") }, t[0])), open24(s) ? h("span", { class: "tag" }, "24 h") : null, s.unattended ? h("span", { class: "tag" }, "Pay at pump") : null, o.sub ? h("span", { class: "sub", style: "margin-right:8px" }, o.sub) : null, hrs.text && !open24(s) ? h("span", { class: "sub" }, hrs.text) : null)),
+    pr(s.price));
+  return h("article", { class: "st" + (o.best ? " best" : "") }, main, more);
 }
 
-function renderAddPanels(box) {
-  const out = h("div"), input = h("input", { placeholder: "Add an area, e.g. Korneuburg", "aria-label": "Area name", enterkeyhint: "search" });
-  const add = async () => {
-    const q = input.value.trim(); if (!q) return; status(out, "Searching…");
-    try {
-      const res = await api.geocode(q); if (!res.length) return status(out, "No place found for “" + q + "”.", true);
-      out.replaceChildren(h("div", { class: "card" }, h("div", { class: "sub" }, "Pick the place:"), res.map(r => h("div", { class: "row" }, h("span", { class: "grow" }, r.label),
-        h("button", { onclick: () => { S.areas.push({ name: r.name, lat: r.lat, lon: r.lon }); save(); renderFav(); } }, "Add")))));
-    } catch (e) { fail(out, e); }
-  };
-  input.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
-  const centre = h("select", { "aria-label": "Search stations near" }, h("option", { value: "gps" }, "My location"), S.areas.map((a, i) => h("option", { value: i }, a.name)));
-  const list = h("div");
-  const find = async () => {
-    status(list, "Loading stations…");
-    try {
-      const c = centre.value === "gps" ? await locate() : S.areas[+centre.value], st = [...await api.stationsAround(c.lat, c.lon)].sort((a, b) => a.price - b.price);
-      list.replaceChildren(...st.slice(0, 12).map(s => h("div", { class: "card" }, h("div", { class: "row" }, h("div", { class: "grow" }, h("b", null, s.name), h("div", { class: "sub" }, stationLine(s))), h("div", { class: "price", style: "font-size:20px" }, p3(s.price)), starBtn(s)))));
-    } catch (e) { fail(list, e); }
-  };
-  box.replaceChildren(h("h2", null, "Add"), h("div", { class: "row" }, input, h("button", { onclick: add }, "Add area")), out,
-    h("div", { class: "row", style: "margin-top:12px" }, centre, h("button", { onclick: find }, "Find stations")), list);
+// ---------- tabs and fuel ----------
+const loaded = {};
+const refreshers = {};
+const showTab = name => {
+  for (const x of document.querySelectorAll("#tabs button")) x.setAttribute("aria-selected", String(x.dataset.tab === name));
+  for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== "tab-" + name;
+  if (refreshers[name] && loaded[name] !== S.settings.fuel) { loaded[name] = S.settings.fuel; refreshers[name](); }
+};
+for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => { showTab(b.dataset.tab); window.scrollTo(0, 0); });
+const currentTab = () => $("#tabs [aria-selected=true]").dataset.tab;
+function drawFuel() {
+  $("#fuel").replaceChildren(...Object.entries(FUELS).map(([k, v]) => h("button", { "aria-pressed": String(S.settings.fuel === k), onclick: () => { S.settings.fuel = k; save(); drawFuel(); for (const t of Object.keys(loaded)) delete loaded[t]; renderNear(); showTab(currentTab()); } }, v)));
 }
 
-// ---------- near me ----------
+// ---------- saved places ----------
 const locate = () => new Promise((ok, no) => {
   if (!navigator.geolocation) return no(new Error("This browser has no location."));
   navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }), e => no(new Error("Could not get your location (" + (e.message || "denied") + "). Allow location for this site.")), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 });
-const nearBox = $("#tab-near");
-function renderNear() {
-  const out = h("div"), radius = h("select", { "aria-label": "Radius" }, [3, 5, 10, 20].map(r => h("option", { value: r, selected: r === 5 }, r + " km")));
-  const where = h("input", { placeholder: "Place or postcode, e.g. 3400 or Tulln", "aria-label": "Place or postcode", autocomplete: "off", enterkeyhint: "search" });
-  const go = async (typed) => {
-    out.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you…");
+const favBox = $("#tab-fav");
+const openArea = a => { showTab("near"); renderNear.show?.(a); };
+const targetRow = (item, price, key) => {
+  const badge = h("span", { class: "tag hot", hidden: true }, "Below your target"), update = () => { badge.hidden = !(item.target > 0 && price != null && price <= item.target); };
+  const input = h("input", { inputmode: "decimal", placeholder: "1,500", value: item.target ? p3(item.target) : "", "aria-label": "Target price in euros per litre", onchange: e => { const v = num(e.target.value); item.target = v > 0 ? v : undefined; save(); update(); } });
+  update(); return h("div", { class: "target" }, h("label", null, "Target €/l"), input, badge);
+};
+async function renderFav() {
+  const msg = h("div"), areasBox = h("div"), stBox = h("div"), addBox = h("div"), fuel = S.settings.fuel;
+  favBox.replaceChildren(h("div", { class: "row between" }, h("h2", { style: "margin:8px 0" }, "Saved areas"), h("button", { onclick: renderFav }, "Refresh")),
+    h("p", { class: "note", style: "margin-top:0" }, "Tap a place for its cheapest stations. Set a target price and the place is marked when it drops to it."), msg, areasBox, h("h2", null, "Saved stations"), stBox, addBox);
+  renderAddPanels(addBox);
+  const areaRes = await Promise.allSettled(S.areas.map(a => api.stationsAround(a.lat, a.lon)));
+  const stRes = await Promise.allSettled(S.stations.map(s => api.stationsAround(s.lat, s.lon)));
+  const firstErr = [...areaRes, ...stRes].find(r => r.status === "rejected"); if (firstErr) fail(msg, firstErr.reason);
+  if (S.settings.fuel !== fuel) return;
+  const sorted = r => r.status === "fulfilled" ? [...r.value].sort((a, b) => a.price - b.price) : [];
+  const prices = [...areaRes.map(r => sorted(r)[0]?.price), ...stRes.map((r, i) => r.status === "fulfilled" ? r.value.find(x => x.id === S.stations[i].id)?.price : null)].filter(x => x != null), lowest = prices.length ? Math.min(...prices) : null;
+  const place = (title, item, key, best, body, remove, list) => {
+    const k = `${key}:${fuel}`; if (best) rec(k, best.price);
+    return h("section", { class: "place" }, h("div", { class: "row", style: "padding:0 4px 0 8px" }, h("div", { class: "grow" }, h("h3", null, title), h("div", { class: "sub" }, best ? trend(k, best.price) : "")), spark(k), h("button", { class: "ghost", "aria-label": "Remove " + title, onclick: remove }, "✕")),
+      body, best ? targetRow(item, best.price, k) : null);
+  };
+  areasBox.replaceChildren(...(S.areas.length ? S.areas.map((a, i) => {
+    const list = sorted(areaRes[i]), best = list[0];
+    return place(a.name, a, "area:" + a.name, best, best ? h("div", { class: "board", style: "border-top:0" }, stRow(best, { best: best.price === lowest, tags: best.price === lowest ? [["Cheapest of your saved", 1]] : [], sub: list.length > 1 ? `Next ${p3(list[1].price)}` : "" }),
+      h("div", { class: "actions", style: "margin:0 8px 8px" }, h("button", { onclick: () => openArea(a) }, "All stations around here"))) : h("p", { class: "note" }, areaRes[i].status === "rejected" ? "No answer from the price service." : "No open station with a price here."),
+      () => { S.areas.splice(i, 1); save(); renderFav(); });
+  }) : [h("p", { class: "note" }, "No areas yet. Add one below.")]));
+  stBox.replaceChildren(...(S.stations.length ? S.stations.map((s, i) => {
+    const cur = stRes[i].status === "fulfilled" ? stRes[i].value.find(x => x.id === s.id) : null;
+    return place(s.name, s, "st:" + s.id, cur, cur ? h("div", { class: "board", style: "border-top:0" }, stRow({ ...s, ...cur }, { best: cur.price === lowest, afterStar: renderFav, sub: cur.price === lowest ? "" : "+" + p3(cur.price - lowest) + " vs cheapest" })) : h("div", { class: "note" }, stationLine(s) + ". " + (stRes[i].status === "rejected" ? "No answer from the price service." : "No price for this fuel right now.")),
+      () => { S.stations.splice(i, 1); save(); renderFav(); });
+  }) : [h("p", { class: "note" }, "No stations yet. Open any station and tap the star.")]));
+}
+refreshers.fav = renderFav;
+
+function renderAddPanels(box) {
+  const out = h("div"), input = h("input", { placeholder: "Town or postcode, e.g. 3400 or Korneuburg", "aria-label": "Area name", enterkeyhint: "search" });
+  const add = async () => {
+    const q = input.value.trim(); if (!q) return; status(out, "Searching…");
     try {
-      let me, label = "";
-      if (typed) {
-        const found = await api.geocode(typed);
-        if (!found.length) return status(out, `Could not find "${typed}". Try a town name or a four-digit postcode.`, true);
-        me = found[0]; label = found[0].label;
-      } else me = await locate();
-      status(out, "Loading prices…");
-      const all = (await api.stationsAround(me.lat, me.lon)).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) })), r = +radius.value;
-      let inside = all.filter(s => s.d <= r); const widened = !inside.length; if (widened) inside = [...all].sort((a, b) => a.d - b.d).slice(0, 5);
-      const byPrice = [...inside].sort((a, b) => a.price - b.price || a.d - b.d), nearest = [...inside].sort((a, b) => a.d - b.d)[0];
-      status(out, widened ? `Nothing within ${r} km: showing the 5 nearest instead.` : "");
-      if (typed) out.prepend(h("div", { class: "row between" }, h("div", { class: "sub grow" }, "Around " + label), h("button", { onclick: e => { if (!S.areas.some(a => a.name === me.name)) { S.areas.push({ name: me.name, lat: me.lat, lon: me.lon }); save(); renderFav(); } e.target.textContent = "Added"; e.target.disabled = true; } }, "Add to favorite areas")));
-      out.append(...byPrice.slice(0, 10).map((s, i) => h("div", { class: "card" + (i === 0 ? " best" : "") }, h("div", { class: "row top" }, h("div", { class: "grow" }, h("h3", null, s.name), h("div", { class: "sub" }, stationLine(s))),
-        h("div", { class: "price" }, p3(s.price), h("small", null, " €/l")), starBtn(s)),
-        h("div", { class: "row", style: "margin-top:6px" }, i === 0 ? h("span", { class: "chip good" }, widened ? "Cheapest of the nearest" : "Cheapest nearby") : null, s === nearest ? h("span", { class: "chip" }, "Nearest") : null,
-          h("span", { class: "sub grow" }, p1(s.d) + " km away" + (i > 0 ? ` · +${p3(s.price - byPrice[0].price)} vs cheapest` : "")), h("a", { class: "btn", href: mapsLink(s), target: "_blank", rel: "noopener" }, "Go")))));
+      const res = await api.geocode(q, "AT"); if (!res.length) return status(out, "No place found for “" + q + "” in Austria.", true);
+      out.replaceChildren(h("div", { class: "panel" }, h("div", { class: "sub" }, "Pick the place:"), res.map(r => h("div", { class: "row", style: "margin-top:6px" }, h("span", { class: "grow" }, r.label), h("button", { onclick: () => { S.areas.push({ name: r.name, lat: r.lat, lon: r.lon }); save(); renderFav(); } }, "Save")))));
     } catch (e) { fail(out, e); }
   };
-  const search = () => { const t = where.value.trim(); if (t) go(t); else status(out, "Type a place or postcode first, or use Check current area.", true); };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
+  box.replaceChildren(h("details", { class: "add" }, h("summary", null, "Add an area"), h("div", { class: "row" }, input, h("button", { class: "primary", onclick: add }, "Add")), out));
+}
+
+// ---------- nearby ----------
+const nearBox = $("#tab-near");
+const COUNTRIES = { AT: "Austria", DE: "Germany", CH: "Switzerland", IT: "Italy", SI: "Slovenia", CZ: "Czechia", SK: "Slovakia", HU: "Hungary", LI: "Liechtenstein", "": "Anywhere" };
+function renderNear() {
+  let cur = null, sort = "price", only24 = false;
+  const out = h("div"), list = h("div"), chips = h("div", { class: "chips" });
+  const radius = h("select", { "aria-label": "Radius", onchange: () => cur && cur.rerun() }, [3, 5, 10, 20].map(r => h("option", { value: r, selected: r === 5 }, r + " km")));
+  const where = h("input", { placeholder: "Place or postcode, e.g. 3400 or Tulln", "aria-label": "Place or postcode", autocomplete: "off", enterkeyhint: "search" });
+  const country = h("select", { "aria-label": "Country", onchange: e => { S.settings.country = e.target.value; save(); } }, Object.entries(COUNTRIES).map(([k, v]) => h("option", { value: k, selected: k === S.settings.country }, v)));
+  const drawChips = () => chips.replaceChildren(h("button", { "aria-pressed": String(sort === "price"), onclick: () => { sort = "price"; draw(); } }, "Cheapest first"), h("button", { "aria-pressed": String(sort === "dist"), onclick: () => { sort = "dist"; draw(); } }, "Nearest first"), h("button", { "aria-pressed": String(only24), onclick: () => { only24 = !only24; draw(); } }, "Open 24 h"));
+  function draw() {
+    drawChips(); if (!cur) return list.replaceChildren();
+    const base = only24 ? cur.rows.filter(open24) : cur.rows;
+    if (!base.length) return list.replaceChildren(h("p", { class: "note" }, "No 24-hour station in this list."));
+    const rows = [...base].sort((a, b) => sort === "price" ? a.price - b.price || a.d - b.d : a.d - b.d), cheapest = [...base].sort((a, b) => a.price - b.price)[0], nearest = [...base].sort((a, b) => a.d - b.d)[0];
+    list.replaceChildren(h("div", { class: "board" }, rows.slice(0, 12).map((s, i) => stRow(s, { rank: i + 1, best: s === cheapest, tags: [s === cheapest ? ["Cheapest", 1] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(s.d)} km` + (s !== cheapest ? `, +${p3(s.price - cheapest.price)}` : "") }))));
+  }
+  // Show the stations around a point. label is set when the point came from a typed place.
+  const run = async (me, label, cc = "AT") => {
+    cur = null; list.replaceChildren(); out.replaceChildren(); drawChips();
+    try {
+      if (cc !== "AT") return status(out, `Found ${label}. Fuel prices are only available for Austria at the moment.`);
+      status(out, "Loading prices…");
+      const all = (await api.stationsAround(me.lat, me.lon)).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) }));
+      const rerun = () => { const r = +radius.value; let rows = all.filter(s => s.d <= r); const widened = !rows.length; if (widened) rows = [...all].sort((a, b) => a.d - b.d).slice(0, 5); cur.rows = rows; cur.widened = widened; head(); draw(); };
+      cur = { rerun, rows: [] };
+      const head = () => { status(out, cur.widened ? `Nothing within ${radius.value} km, so these are the 5 nearest.` : ""); if (label) out.prepend(h("div", { class: "row between", style: "margin:8px 0" }, h("div", { class: "sub grow" }, "Around " + label), h("button", { onclick: e => { if (!S.areas.some(a => a.name === me.name)) { S.areas.push({ name: me.name, lat: me.lat, lon: me.lon }); save(); } e.target.textContent = "Saved"; e.target.disabled = true; } }, "Save area"))); };
+      rerun();
+    } catch (e) { fail(out, e); }
+  };
+  const go = async typed => {
+    cur = null; list.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you…");
+    try {
+      if (!typed) return run(await locate());
+      const found = await api.geocode(typed, S.settings.country);
+      if (!found.length) return status(out, `Could not find "${typed}"${S.settings.country ? " in " + COUNTRIES[S.settings.country] : ""}. Try a town name or a postcode, or change the country.`, true);
+      run(found[0], found[0].label, found[0].cc || S.settings.country || "AT");
+    } catch (e) { fail(out, e); }
+  };
+  const search = () => { const t = where.value.trim(); if (t) go(t); else status(out, "Type a place or postcode first, or use Use my location.", true); };
   where.addEventListener("keydown", e => { if (e.key === "Enter") search(); });
-  nearBox.replaceChildren(h("h2", null, `Cheapest ${FUELS[S.settings.fuel]} nearby`), h("div", { class: "row" }, where, h("button", { onclick: search }, "Search")),
-    h("div", { class: "row", style: "margin-top:8px" }, radius, h("button", { class: "primary", onclick: () => go("") }, "Check current area")), out);
+  drawChips();
+  nearBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Stations near you"), h("div", { class: "row" }, where, h("button", { class: "primary", onclick: search }, "Search")),
+    h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, country), h("div", { style: "flex:0 0 100px" }, radius)), h("div", { class: "actions" }, h("button", { onclick: () => go("") }, "Use my location")), chips, out, list);
+  // Used by the Saved tab: tapping an area jumps here with its stations.
+  renderNear.show = a => { where.value = a.name; run(a, a.name, "AT"); };
 }
 
 // ---------- all of Austria ----------
 const atBox = $("#tab-at");
-let atLoaded = null;
+const STATE_NAMES = { 1: "Burgenland", 2: "Kärnten", 3: "Niederösterreich", 4: "Oberösterreich", 5: "Salzburg", 6: "Steiermark", 7: "Tirol", 8: "Vorarlberg", 9: "Wien" };
 function renderAt() {
-  const out = h("div"), list = h("div"), seg = h("div", { class: "seg" });
-  const drawSeg = () => seg.replaceChildren(...Object.entries(FUELS).map(([k, v]) => h("button", { "aria-pressed": String(S.settings.atFuel === k), onclick: () => { S.settings.atFuel = k; save(); drawSeg(); load(); } }, v)));
+  const fuel = S.settings.fuel, hero = h("div"), out = h("div"), statesBox = h("div"), listHead = h("div"), list = h("div"), chips = h("div", { class: "chips" });
+  let data = null, pick = 0, only24 = false;
+  const draw = () => {
+    if (!data) return;
+    const best = data.top[0], k = "at:" + fuel;
+    hero.replaceChildren(h("div", { class: "pylon" }, h("div", { class: "pylon-h" }, FUELS[fuel], h("span", null, "cheapest in Austria")),
+      h("div", { class: "pylon-b" }, pr(best.price, true), h("h3", null, best.name), h("div", { class: "sub" }, stationLine(best)),
+        h("div", { class: "row" }, h("div", { class: "grow sub" }, trend(k, best.price) || "Checked " + new Date(data.at).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit", timeZone: TZ })), spark(k), h("a", { class: "btn go", href: mapsLink(best), target: "_blank", rel: "noopener" }, "Directions")))));
+    const lo = Math.min(...data.states.map(s => s.list[0].price)), hi = Math.max(...data.states.map(s => s.list[0].price));
+    statesBox.replaceChildren(h("h2", null, "Cheapest by state"), h("div", { class: "states" }, [...data.states].sort((a, b) => a.list[0].price - b.list[0].price).map(s => h("button", { class: "state", "aria-pressed": String(pick === s.code), onclick: () => { pick = pick === s.code ? 0 : s.code; draw(); } },
+      h("span", null, s.name), h("span", { class: "bar" }, h("i", { style: `width:${Math.round(30 + 70 * (1 - (s.list[0].price - lo) / (hi - lo || 1)))}%` })), pr(s.list[0].price)))));
+    const st = data.states.find(s => s.code === pick), rows = (st ? st.list : data.top).filter(s => !only24 || open24(s)), top = rows[0];
+    chips.replaceChildren(h("button", { "aria-pressed": String(only24), onclick: () => { only24 = !only24; draw(); } }, "Open 24 h"), pick ? h("button", { "aria-pressed": "false", onclick: () => { pick = 0; draw(); } }, "Show all of Austria") : null);
+    listHead.replaceChildren(h("h2", null, st ? `Cheapest in ${st.name}` : "Top 20 in Austria"));
+    list.replaceChildren(rows.length ? h("div", { class: "board" }, rows.slice(0, st ? 10 : 20).map((s, i) => stRow(s, { rank: i + 1, best: s === top, sub: i > 0 ? `+${p3(s.price - top.price)}` : "" }))) : h("p", { class: "note" }, "No 24-hour station in this list."));
+  };
   const load = async () => {
-    const fuel = S.settings.atFuel; atLoaded = fuel; list.replaceChildren(); status(out, "Checking all of Austria…");
+    hero.replaceChildren(); statesBox.replaceChildren(); list.replaceChildren(); listHead.replaceChildren(); status(out, "Checking all of Austria…");
     try {
-      const rows = await api.cheapestAustria(fuel);
-      if (S.settings.atFuel !== fuel) return;   // the toggle moved on while this was loading
-      status(out, rows.length ? "" : "No open station with a price found.");
-      list.replaceChildren(...rows.map((s, i) => h("div", { class: "card" + (i === 0 ? " best" : "") }, h("div", { class: "row top" }, h("div", { class: "rank" }, i + 1), h("div", { class: "grow" }, h("h3", null, s.name), h("div", { class: "sub" }, stationLine(s))),
-        h("div", { class: "price" }, p3(s.price), h("small", null, " €/l")), starBtn(s)),
-        h("div", { class: "row", style: "margin-top:6px" }, i === 0 ? h("span", { class: "chip good" }, "Cheapest in Austria") : null, h("span", { class: "sub grow" }, i > 0 ? `+${p3(s.price - rows[0].price)} vs cheapest` : ""), h("a", { class: "btn", href: mapsLink(s), target: "_blank", rel: "noopener" }, "Go")))));
+      const d = await api.austriaBoard(fuel);
+      if (S.settings.fuel !== fuel) return;
+      if (!d.top.length) return status(out, "No open station with a price found.");
+      status(out, ""); data = d; rec("at:" + fuel, d.top[0].price); draw();
     } catch (e) { fail(out, e); }
   };
-  drawSeg();
-  atBox.replaceChildren(h("div", { class: "row between" }, h("h2", null, "Cheapest in Austria · top 20"), h("button", { onclick: load }, "Refresh")), seg, out, list);
-  renderAt.load = load;
+  atBox.replaceChildren(hero, h("p", { class: "note" }, noonNote()), out, statesBox, listHead, chips, list, h("div", { class: "actions" }, h("button", { onclick: () => { api.clear(); load(); } }, "Refresh")));
+  load();
 }
-
+refreshers.at = renderAt;
 // ---------- trip planner ----------
 const tripBox = $("#tab-trip");
-function field(label, input) { return h("div", { class: "field" }, h("label", null, label), input); }
+let tripMode = "trip";
+const modeSeg = () => h("div", { class: "seg" }, [["trip", "Long trip"], ["calc", "Worth the detour?"]].map(([k, l]) => h("button", { "aria-pressed": String(tripMode === k), onclick: () => { tripMode = k; renderTrip(); } }, l)));
 function renderTrip() {
+  if (tripMode === "calc") return renderCalc();
   const c = S.car, t = S.trip, out = h("div"), result = h("div");
   const bind = (obj, key, o = {}) => { const i = h("input", { value: obj[key], inputmode: o.text ? "text" : "decimal", "aria-label": o.label }); i.addEventListener("input", () => { obj[key] = o.text ? i.value : (Number.isFinite(num(i.value)) ? num(i.value) : obj[key]); save(); }); return i; };
   const seg = (obj, key, opts) => { const box = h("div", { class: "seg" }); const draw = () => box.replaceChildren(...opts.map(([v, l]) => h("button", { "aria-pressed": String(obj[key] === v), onclick: () => { obj[key] = v; save(); draw(); } }, l))); draw(); return box; };
@@ -184,7 +268,7 @@ function renderTrip() {
     h("div", { style: "margin-top:10px" }, h("label", null, "At the stop"), seg(c, "mode", [["full", "Fill the tank"], ["enough", "Just enough to arrive"]])),
     h("div", { class: "grid", style: "margin-top:10px" }, field("Max distance off the motorway (km)", bind(S.settings, "maxOff", { label: "Max distance" })), field("Value of your time (€ per hour)", bind(c, "timeValue", { label: "Time value" }))),
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => planTrip(out, result) }, "Find the best stop"), h("button", { onclick: () => { [t.from, t.to] = [t.to, t.from]; save(); renderTrip(); } }, "Swap")));
-  tripBox.replaceChildren(h("h2", null, "Where to fill up on a long trip"), form, out, result);
+  tripBox.replaceChildren(modeSeg(), h("h2", { style: "margin-top:16px" }, "Where to fill up on a long trip"), form, out, result);
 }
 
 async function planTrip(out, result) {
@@ -216,8 +300,8 @@ function renderResult(box, res, ctx) {
   const parts = [head];
   if (!best) parts.push(h("div", { class: "status err" }, res.noStopNeeded ? "No station within your distance limit." : `No reachable station within ${S.settings.maxOff} km of the route. Raise the distance limit or fill up before you leave.`));
   else {
-    const links = [h("a", { class: "btn primary", href: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.name)}&destination=${encodeURIComponent(to.name)}&waypoints=${best.lat},${best.lon}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Route via this stop"), h("a", { class: "btn", href: mapsLink(best), target: "_blank", rel: "noopener" }, "Apple Maps")];
-    parts.push(h("div", { class: "card best" }, h("div", { class: "row top" }, h("div", { class: "grow" }, h("span", { class: "chip good" }, "Best stop"), h("h3", { style: "margin-top:6px" }, best.name), h("div", { class: "sub" }, stationLine(best))), h("div", { class: "price" }, p3(best.price), h("small", null, " €/l")), starBtn(best)),
+    const links = [h("a", { class: "btn primary", href: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.name)}&destination=${encodeURIComponent(to.name)}&waypoints=${best.lat},${best.lon}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Route via this stop"), h("a", { class: "btn", href: mapsLink(best), target: "_blank", rel: "noopener" }, "Directions")];
+    parts.push(h("div", { class: "card best" }, h("div", { class: "row top" }, h("div", { class: "grow" }, h("span", { class: "chip good" }, "Best stop"), h("h3", { style: "margin-top:6px" }, best.name), h("div", { class: "sub" }, stationLine(best))), pr(best.price), starBtn(best)),
       h("p", { style: "margin:8px 0" }, `Leave the motorway about km ${p0(best.alongKm * K)} of ${p0(rt.km)} (around ${hm(minAt(best.alongKm))} into the trip). `, best.exact ? "" : h("span", { class: "warn" }, "Detour is an estimate. "),
         `Detour ${p1(best.extraKm)} km, ${p0(best.extraMin)} min. You arrive with ${p1(Math.max(0, best.arrivalL))} l and buy ${p1(best.buyL)} l.`),
       h("div", null, h("span", { class: "chip" }, `True price ${p3(best.effPerL)} €/l`), h("span", { class: "chip" }, `Total ${p2(best.totalEur)} €`), best.savingEur > 0.05 ? h("span", { class: "chip" }, `Saves about ${p2(best.savingEur)} € vs a typical stop`) : null),
@@ -249,21 +333,42 @@ function chart(res, { p, rt }) {
   return el;
 }
 
+
+// ---------- is a cheaper station worth the drive? ----------
+function renderCalc() {
+  const c = S.calc, out = h("div");
+  const bind = (key, label, step) => { const i = h("input", { value: String(c[key]).replace(".", ","), inputmode: "decimal", "aria-label": label }); i.addEventListener("input", () => { const v = num(i.value); if (Number.isFinite(v)) { c[key] = v; save(); show(); } }); return field(label, i); };
+  function show() {
+    const cons = S.car.cons, tv = S.car.timeValue, gross = (c.here - c.there) * c.litres, fuelCost = c.km * cons / 100 * c.there, mins = c.km / 50 * 60, timeCost = mins / 60 * tv, net = gross - fuelCost - timeCost;
+    const perKm = cons / 100 * c.there + tv / 50, breakEven = perKm > 0 && gross > 0 ? gross / perKm : 0;
+    out.replaceChildren(h("div", { class: "panel" }, h("div", { class: "verdict" + (net > 0.005 ? "" : " no") }, net > 0.005 ? `Worth it: saves ${p2(net)} €` : net > -0.005 ? "Break-even" : `Not worth it: costs ${p2(-net)} € more`),
+      h("div", { class: "sum" }, h("span", null, "Cheaper price on " + p1(c.litres) + " l"), h("span", null, p2(gross) + " €"), h("span", null, `Fuel for the extra ${p1(c.km)} km`), h("span", null, "−" + p2(fuelCost) + " €"),
+        tv > 0 ? [h("span", null, `Your time, about ${p0(mins)} min`), h("span", null, "−" + p2(timeCost) + " €")] : null, h("b", null, "You keep"), h("b", null, p2(net) + " €")),
+      h("p", { class: "sub", style: "margin:0" }, breakEven > 0 ? `Break-even: a detour of up to ${p1(breakEven)} km (there and back) still pays off.` : "The other station is not cheaper, so any detour costs you.")));
+  }
+  tripBox.replaceChildren(modeSeg(), h("h2", { style: "margin-top:16px" }, "Is the cheaper station worth the drive?"), h("div", { class: "panel" },
+    h("div", { class: "grid" }, bind("litres", "Litres you will buy"), bind("km", "Extra driving, there and back (km)"), bind("here", "Price at the nearer station (€/l)"), bind("there", "Price at the cheaper station (€/l)")),
+    h("p", { class: "sub", style: "margin:10px 0 0" }, `Uses your consumption (${p1(S.car.cons)} l/100 km) and time value from the Trip tab. Set them there.`)), out);
+  show();
+}
+
 // ---------- more: settings and backup ----------
 const moreBox = $("#tab-more");
 function renderMore() {
   const s = S.settings, out = h("div"), box = h("textarea", { rows: 6, "aria-label": "Backup text", spellcheck: "false" });
-  const fuel = h("select", { "aria-label": "Fuel", onchange: e => { s.fuel = e.target.value; save(); renderFav(); renderNear(); } }, Object.entries(FUELS).map(([k, v]) => h("option", { value: k, selected: k === s.fuel }, v)));
+  const maps = h("select", { "aria-label": "Directions app", onchange: e => { s.maps = e.target.value; save(); } }, [["apple", "Apple Maps"], ["google", "Google Maps"], ["waze", "Waze"]].map(([k, v]) => h("option", { value: k, selected: k === s.maps }, v)));
   const base = h("input", { value: s.ecBase, "aria-label": "Price service address", autocapitalize: "off", spellcheck: "false" });
   base.addEventListener("change", () => { s.ecBase = base.value.trim().replace(/\/$/, "") || DEFAULTS.settings.ecBase; save(); });
   const themes = h("div", { class: "themes" }), drawThemes = () => themes.replaceChildren(...Object.entries(THEMES).map(([k, [name, bg, acc]]) => h("button", { class: "swatch", "aria-pressed": String(s.theme === k), onclick: () => { s.theme = k; save(); applyTheme(); drawThemes(); } }, h("span", { class: "dots" }, h("i", { style: `background:${bg}` }), h("i", { style: `background:${acc}` })), name)));
   drawThemes();
-  moreBox.replaceChildren(h("h2", null, "Colours"), h("div", { class: "card" }, themes), h("h2", null, "Settings"), h("div", { class: "card" }, field("Fuel", fuel), h("div", { style: "height:10px" }), field("Price service address (change only if you use a proxy)", base),
+  moreBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Colours"), h("div", { class: "panel" }, themes), h("h2", null, "Settings"), h("div", { class: "panel" }, field("Directions open in", maps), h("div", { style: "height:10px" }), field("Price service address (change only if you use a proxy)", base),
     h("div", { class: "actions" }, h("button", { onclick: async () => { status(out, "Testing…"); try { const l = await api.stationsAround(48.2082, 16.3738); status(out, `Works: ${l.length} stations with a price near Vienna.`); } catch (e) { fail(out, e); } } }, "Test connection")), out),
-    h("h2", null, "Backup"), h("div", { class: "card" }, h("p", { class: "sub" }, "Favorites and settings live in this browser. Copy the text to keep or move them."), box,
+    h("h2", null, "How Austrian prices work"), h("div", { class: "panel" }, h("p", { style: "margin:0 0 8px" }, "Stations may raise prices only once a day, at 12:00. They can lower them at any time. The rule is in force until the end of 2028."),
+      h("p", { class: "sub", style: "margin:0" }, "Prices come from E-Control, the same source as the official Spritpreisrechner. Opening hours follow Austrian public holidays. Price history and the daily trend build up each time you open the app.")),
+    h("h2", null, "Backup"), h("div", { class: "panel" }, h("p", { class: "sub", style: "margin-top:0" }, "Saved places, history and settings live in this browser. Copy the text to keep or move them."), box,
       h("div", { class: "actions" }, h("button", { onclick: () => { box.value = JSON.stringify(S, null, 1); } }, "Show backup"),
-        h("button", { onclick: () => { try { S = merge(DEFAULTS, JSON.parse(box.value)); save(); renderAll(); } catch { status(out, "That text is not a valid backup.", true); } } }, "Restore from text"))));
+        h("button", { onclick: () => { try { S = merge(DEFAULTS, JSON.parse(box.value)); save(); applyTheme(); start(); } catch { status(out, "That text is not a valid backup.", true); } } }, "Restore from text"))));
 }
-
-function renderAll() { renderFav(); renderNear(); renderAt(); renderTrip(); renderMore(); }
-renderAll();
+function field(label, input) { return h("div", { class: "field" }, h("label", null, label), input); }
+function start() { drawFuel(); for (const t of Object.keys(loaded)) delete loaded[t]; renderNear(); renderTrip(); renderMore(); showTab(currentTab()); }
+start();
