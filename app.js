@@ -22,7 +22,7 @@ const KEY = "sprit.v1";
 const DEFAULTS = {
   areas: [{ name: "Klosterneuburg", lat: 48.3053, lon: 16.3246 }, { name: "Tulln", lat: 48.3317, lon: 16.0558 }, { name: "Vienna", lat: 48.2082, lon: 16.3738 }],
   stations: [],
-  settings: { fuel: "SUP", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
+  settings: { fuel: "SUP", atFuel: "SUP", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
   car: { tankL: 50, cons: 6.5, reserveL: 5, mode: "full", timeValue: 0, fuelKind: "percent", fuelValue: 40 },
   trip: { from: "Vienna", to: "Salzburg" },
 };
@@ -44,6 +44,7 @@ const stationLine = st => [st.address, st.city].filter(Boolean).join(", ");
 for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("click", () => {
   for (const x of document.querySelectorAll("#tabs button")) x.setAttribute("aria-selected", String(x === b));
   for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== "tab-" + b.dataset.tab;
+  if (b.dataset.tab === "at" && atLoaded !== S.settings.atFuel) renderAt.load?.();
 });
 
 // ---------- favorites ----------
@@ -114,21 +115,54 @@ const locate = () => new Promise((ok, no) => {
 const nearBox = $("#tab-near");
 function renderNear() {
   const out = h("div"), radius = h("select", { "aria-label": "Radius" }, [3, 5, 10, 20].map(r => h("option", { value: r, selected: r === 5 }, r + " km")));
-  const go = async () => {
-    status(out, "Finding you…");
+  const where = h("input", { placeholder: "Place or postcode, e.g. 3400 or Tulln", "aria-label": "Place or postcode", autocomplete: "off", enterkeyhint: "search" });
+  const go = async (typed) => {
+    out.replaceChildren(); status(out, typed ? "Finding that place…" : "Finding you…");
     try {
-      const me = await locate(); status(out, "Loading prices…");
+      let me, label = "";
+      if (typed) {
+        const found = await api.geocode(typed);
+        if (!found.length) return status(out, `Could not find "${typed}". Try a town name or a four-digit postcode.`, true);
+        me = found[0]; label = found[0].label;
+      } else me = await locate();
+      status(out, "Loading prices…");
       const all = (await api.stationsAround(me.lat, me.lon)).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) })), r = +radius.value;
       let inside = all.filter(s => s.d <= r); const widened = !inside.length; if (widened) inside = [...all].sort((a, b) => a.d - b.d).slice(0, 5);
       const byPrice = [...inside].sort((a, b) => a.price - b.price || a.d - b.d), nearest = [...inside].sort((a, b) => a.d - b.d)[0];
       status(out, widened ? `Nothing within ${r} km: showing the 5 nearest instead.` : "");
+      if (typed) out.prepend(h("div", { class: "row between" }, h("div", { class: "sub grow" }, "Around " + label), h("button", { onclick: e => { if (!S.areas.some(a => a.name === me.name)) { S.areas.push({ name: me.name, lat: me.lat, lon: me.lon }); save(); renderFav(); } e.target.textContent = "Added"; e.target.disabled = true; } }, "Add to favorite areas")));
       out.append(...byPrice.slice(0, 10).map((s, i) => h("div", { class: "card" + (i === 0 ? " best" : "") }, h("div", { class: "row top" }, h("div", { class: "grow" }, h("h3", null, s.name), h("div", { class: "sub" }, stationLine(s))),
         h("div", { class: "price" }, p3(s.price), h("small", null, " €/l")), starBtn(s)),
         h("div", { class: "row", style: "margin-top:6px" }, i === 0 ? h("span", { class: "chip good" }, widened ? "Cheapest of the nearest" : "Cheapest nearby") : null, s === nearest ? h("span", { class: "chip" }, "Nearest") : null,
           h("span", { class: "sub grow" }, p1(s.d) + " km away" + (i > 0 ? ` · +${p3(s.price - byPrice[0].price)} vs cheapest` : "")), h("a", { class: "btn", href: mapsLink(s), target: "_blank", rel: "noopener" }, "Go")))));
     } catch (e) { fail(out, e); }
   };
-  nearBox.replaceChildren(h("h2", null, `Cheapest ${FUELS[S.settings.fuel]} around you`), h("div", { class: "row" }, radius, h("button", { class: "primary", onclick: go }, "Check current area")), out);
+  const search = () => { const t = where.value.trim(); if (t) go(t); else status(out, "Type a place or postcode first, or use Check current area.", true); };
+  where.addEventListener("keydown", e => { if (e.key === "Enter") search(); });
+  nearBox.replaceChildren(h("h2", null, `Cheapest ${FUELS[S.settings.fuel]} nearby`), h("div", { class: "row" }, where, h("button", { onclick: search }, "Search")),
+    h("div", { class: "row", style: "margin-top:8px" }, radius, h("button", { class: "primary", onclick: () => go("") }, "Check current area")), out);
+}
+
+// ---------- all of Austria ----------
+const atBox = $("#tab-at");
+let atLoaded = null;
+function renderAt() {
+  const out = h("div"), list = h("div"), seg = h("div", { class: "seg" });
+  const drawSeg = () => seg.replaceChildren(...Object.entries(FUELS).map(([k, v]) => h("button", { "aria-pressed": String(S.settings.atFuel === k), onclick: () => { S.settings.atFuel = k; save(); drawSeg(); load(); } }, v)));
+  const load = async () => {
+    const fuel = S.settings.atFuel; atLoaded = fuel; list.replaceChildren(); status(out, "Checking all of Austria…");
+    try {
+      const rows = await api.cheapestAustria(fuel);
+      if (S.settings.atFuel !== fuel) return;   // the toggle moved on while this was loading
+      status(out, rows.length ? "" : "No open station with a price found.");
+      list.replaceChildren(...rows.map((s, i) => h("div", { class: "card" + (i === 0 ? " best" : "") }, h("div", { class: "row top" }, h("div", { class: "rank" }, i + 1), h("div", { class: "grow" }, h("h3", null, s.name), h("div", { class: "sub" }, stationLine(s))),
+        h("div", { class: "price" }, p3(s.price), h("small", null, " €/l")), starBtn(s)),
+        h("div", { class: "row", style: "margin-top:6px" }, i === 0 ? h("span", { class: "chip good" }, "Cheapest in Austria") : null, h("span", { class: "sub grow" }, i > 0 ? `+${p3(s.price - rows[0].price)} vs cheapest` : ""), h("a", { class: "btn", href: mapsLink(s), target: "_blank", rel: "noopener" }, "Go")))));
+    } catch (e) { fail(out, e); }
+  };
+  drawSeg();
+  atBox.replaceChildren(h("div", { class: "row between" }, h("h2", null, "Cheapest in Austria · top 20"), h("button", { onclick: load }, "Refresh")), seg, out, list);
+  renderAt.load = load;
 }
 
 // ---------- trip planner ----------
@@ -186,7 +220,7 @@ function renderResult(box, res, ctx) {
       h("div", null, h("span", { class: "chip" }, `True price ${p3(best.effPerL)} €/l`), h("span", { class: "chip" }, `Total ${p2(best.totalEur)} €`), best.savingEur > 0.05 ? h("span", { class: "chip" }, `Saves about ${p2(best.savingEur)} € vs a typical stop`) : null),
       !best.finishes ? h("p", { class: "warn" }, "This trip is longer than one tank: you will need another stop after this one.") : null, h("div", { class: "actions" }, links)));
     parts.push(h("h2", null, "Price along the route"), h("div", { class: "card" }, chart(res, ctx)),
-      h("p", { class: "sub" }, "Each dot is a station. Height is the true price per litre (pump price plus the cost of the detour spread over the litres you buy). Green area: you can still get there on your fuel."));
+      h("p", { class: "sub" }, "Each dot is a station. Height is the true price per litre (pump price plus the cost of the detour spread over the litres you buy). Shaded area: you can still get there on your fuel."));
     const trs = res.ranked.slice(0, 8).map(r => h("tr", null, h("td", null, h("b", null, r.name), h("div", { class: "sub" }, r.city)), h("td", null, p3(r.price)), h("td", null, p3(r.effPerL)), h("td", null, p0(r.alongKm * K)),
       h("td", null, (r.exact ? "" : "~") + p1(r.extraKm) + " km"), h("td", null, p1(r.buyL)), h("td", null, starBtn(r))));
     const heads = ["Station", "Pump €/l", "True €/l", "Km", "Detour", "Buy l", ""].map(x => h("th", null, x));
@@ -226,5 +260,5 @@ function renderMore() {
         h("button", { onclick: () => { try { S = merge(DEFAULTS, JSON.parse(box.value)); save(); renderAll(); } catch { status(out, "That text is not a valid backup.", true); } } }, "Restore from text"))));
 }
 
-function renderAll() { renderFav(); renderNear(); renderTrip(); renderMore(); }
+function renderAll() { renderFav(); renderNear(); renderAt(); renderTrip(); renderMore(); }
 renderAll();
