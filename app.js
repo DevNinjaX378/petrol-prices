@@ -22,7 +22,7 @@ const KEY = "sprit.v1";
 const DEFAULTS = {
   areas: [{ name: "Klosterneuburg", lat: 48.3053, lon: 16.3246 }, { name: "Tulln", lat: 48.3317, lon: 16.0558 }, { name: "Vienna", lat: 48.2082, lon: 16.3738 }],
   stations: [],
-  settings: { fuel: "SUP", atFuel: "SUP", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
+  settings: { fuel: "SUP", atFuel: "SUP", theme: "terracotta", ecBase: "https://api.e-control.at/sprit/1.0", maxOff: 8 },
   car: { tankL: 50, cons: 6.5, reserveL: 5, mode: "full", timeValue: 0, fuelKind: "percent", fuelValue: 40 },
   trip: { from: "Vienna", to: "Salzburg" },
 };
@@ -31,6 +31,9 @@ let S;
 try { S = merge(DEFAULTS, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { S = merge(DEFAULTS, {}); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private mode: keep working without saving */ } };
 const api = makeApi(() => S.settings);
+const THEMES = { terracotta: ["Terracotta", "#f7f0e4", "#b4532f"], clay: ["Clay (dark)", "#1f1611", "#e08a62"], green: ["Green", "#eef7f0", "#0b6b34"], blue: ["Blue", "#eef3f8", "#1f5f99"], graphite: ["Graphite", "#f3f3f1", "#2b2b2b"], auto: ["Match my phone", "#f7f0e4", "#e08a62"] };
+const applyTheme = () => { document.documentElement.dataset.theme = THEMES[S.settings.theme] ? S.settings.theme : "terracotta"; };
+applyTheme();
 const FUELS = { SUP: "Super 95", DIE: "Diesel" };
 
 const status = (box, text, err) => { box.replaceChildren(text ? h("div", { class: "status" + (err ? " err" : "") }, text) : ""); };
@@ -253,7 +256,9 @@ function renderMore() {
   const fuel = h("select", { "aria-label": "Fuel", onchange: e => { s.fuel = e.target.value; save(); renderFav(); renderNear(); } }, Object.entries(FUELS).map(([k, v]) => h("option", { value: k, selected: k === s.fuel }, v)));
   const base = h("input", { value: s.ecBase, "aria-label": "Price service address", autocapitalize: "off", spellcheck: "false" });
   base.addEventListener("change", () => { s.ecBase = base.value.trim().replace(/\/$/, "") || DEFAULTS.settings.ecBase; save(); });
-  moreBox.replaceChildren(h("h2", null, "Settings"), h("div", { class: "card" }, field("Fuel", fuel), h("div", { style: "height:10px" }), field("Price service address (change only if you use a proxy)", base),
+  const themes = h("div", { class: "themes" }), drawThemes = () => themes.replaceChildren(...Object.entries(THEMES).map(([k, [name, bg, acc]]) => h("button", { class: "swatch", "aria-pressed": String(s.theme === k), onclick: () => { s.theme = k; save(); applyTheme(); drawThemes(); } }, h("span", { class: "dots" }, h("i", { style: `background:${bg}` }), h("i", { style: `background:${acc}` })), name)));
+  drawThemes();
+  moreBox.replaceChildren(h("h2", null, "Colours"), h("div", { class: "card" }, themes), h("h2", null, "Settings"), h("div", { class: "card" }, field("Fuel", fuel), h("div", { style: "height:10px" }), field("Price service address (change only if you use a proxy)", base),
     h("div", { class: "actions" }, h("button", { onclick: async () => { status(out, "Testing…"); try { const l = await api.stationsAround(48.2082, 16.3738); status(out, `Works: ${l.length} stations with a price near Vienna.`); } catch (e) { fail(out, e); } } }, "Test connection")), out),
     h("h2", null, "Backup"), h("div", { class: "card" }, h("p", { class: "sub" }, "Favorites and settings live in this browser. Copy the text to keep or move them."), box,
       h("div", { class: "actions" }, h("button", { onclick: () => { box.value = JSON.stringify(S, null, 1); } }, "Show backup"),
