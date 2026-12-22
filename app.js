@@ -192,7 +192,7 @@ const ADJ = { 1: [2, 3, 4, 5, 6, 7, 8, 9], 2: [1, 3, 9, 11, 20, 21, 22], 3: [1, 
 const viennaPc = d => "1" + String(d).padStart(2, "0") + "0";
 const ROAD = 1.35;
 // Total cost of buying L litres at s, starting from the search point and driving there and back.
-const tripCost = (s, L) => { const km = 2 * s.d * ROAD; return L * s.price + km * S.car.cons / 100 * s.price + km / 50 * (S.car.timeValue || 0); };
+const tripCost = (s, L) => { const km = 2 * (s.dh ?? s.d) * ROAD; return L * s.price + km * S.car.cons / 100 * s.price + km / 50 * (S.car.timeValue || 0); };
 function renderNear() {
   let cur = null, last = null, sort = "value", only24 = false, nb = true;
   const out = h("div"), list = h("div"), chips = h("div", { class: "chips" }), verdict = h("div");
@@ -200,6 +200,15 @@ function renderNear() {
   const where = h("input", { placeholder: "Place or postcode, e.g. 3400 or 1210", "aria-label": "Place or postcode", autocomplete: "off", enterkeyhint: "search" });
   const country = h("select", { "aria-label": "Country", onchange: e => { S.settings.country = e.target.value; save(); } }, Object.entries(COUNTRIES).map(([k, v]) => h("option", { value: k, selected: k === S.settings.country }, v)));
   const litres = h("input", { value: String(S.calc.litres).replace(".", ","), inputmode: "decimal", "aria-label": "Litres to buy", style: "width:84px;min-height:36px;padding:4px 8px", oninput: e => { const v = num(e.target.value); if (v > 0) { S.calc.litres = v; save(); draw(); } } });
+  const homeIn = h("input", { placeholder: "Your home postcode, e.g. 3400", "aria-label": "Home place or postcode", autocomplete: "off", enterkeyhint: "done", style: "flex:1;min-width:0" });
+  const setHome = async () => {
+    const t = homeIn.value.trim(); if (!t) return;
+    try {
+      const f = await api.geocode(t, "AT");
+      if (!f.length) return status(out, `Could not find "${t}" in Austria.`, true);
+      S.home = { name: f[0].label, lat: f[0].lat, lon: f[0].lon }; save(); homeIn.value = ""; if (last) run(...last);
+    } catch (e) { fail(out, e); }
+  };
   const drawChips = () => chips.replaceChildren(...[h("button", { "aria-pressed": String(sort === "value"), onclick: () => { sort = "value"; draw(); } }, "Best value"), h("button", { "aria-pressed": String(sort === "price"), onclick: () => { sort = "price"; draw(); } }, "Cheapest first"), h("button", { "aria-pressed": String(sort === "dist"), onclick: () => { sort = "dist"; draw(); } }, "Nearest first"), h("button", { "aria-pressed": String(only24), onclick: () => { only24 = !only24; draw(); } }, "Open 24 h"),
     cur?.district ? h("button", { "aria-pressed": String(nb), onclick: () => { nb = !nb; filter(); draw(); } }, "With neighbouring districts") : null].filter(Boolean));
   function filter() {
@@ -215,15 +224,25 @@ function renderNear() {
     if (cur.label) out.prepend(h("div", { class: "row between", style: "margin:8px 0" }, h("div", { class: "sub grow" }, "Around " + cur.label + (cur.note ? ". " + cur.note : "")), h("button", { onclick: e => { const me = cur.me; if (!S.areas.some(a => a.name === me.name)) { S.areas.push({ name: me.name, lat: me.lat, lon: me.lon }); save(); } e.target.textContent = "Saved"; e.target.disabled = true; } }, "Save area")));
     const base = only24 ? cur.rows.filter(open24) : cur.rows, pool = only24 ? cur.pool.filter(open24) : cur.pool;
     if (!pool.length) return list.replaceChildren(only24 ? h("p", { class: "note" }, "No 24-hour station in this list.") : "");
-    const L = S.calc.litres, nearest = [...pool].sort((a, b) => a.d - b.d)[0], cheapest = [...pool].sort((a, b) => a.price - b.price)[0], value = [...pool].sort((a, b) => tripCost(a, L) - tripCost(b, L))[0];
+    const L = S.calc.litres, H = cur.home, dd = s => s.dh ?? s.d, typed = cur.label && cur.label !== "your last known position";
+    const hb = H && [...H.st].sort((a, b) => tripCost(a, L) - tripCost(b, L))[0];
+    const nearest = hb || [...pool].sort((a, b) => a.d - b.d)[0], cheapest = [...pool].sort((a, b) => a.price - b.price)[0], value = [...pool].sort((a, b) => tripCost(a, L) - tripCost(b, L))[0];
     const gain = s => tripCost(nearest, L) - tripCost(s, L);
     const rows = [...base].sort((a, b) => sort === "price" ? a.price - b.price || a.d - b.d : sort === "dist" ? a.d - b.d : tripCost(a, L) - tripCost(b, L));
     const far = pool.filter(s => !base.includes(s) && gain(s) > 0.5).sort((a, b) => gain(b) - gain(a)).slice(0, 5);
-    const row = (s, i) => { const g = gain(s); return stRow(s, { rank: i + 1, best: s === value, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(s.d)} km` + (s === nearest ? "" : g > 0.005 ? `, saves ${p2(g)} € vs nearest` : `, costs ${p2(-g)} € more than nearest`) }); };
-    verdict.replaceChildren(h("div", { class: "panel" }, value === nearest
+    const row = (s, i) => { const g = gain(s); return stRow(s, { rank: i + 1, best: s === value, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(dd(s))} km` + (H ? " from home" : "") + (s === nearest ? "" : g > 0.005 ? `, saves ${p2(g)} € vs ${H ? "home" : "nearest"}` : `, costs ${p2(-g)} € more than ${H ? "home" : "nearest"}`) }); };
+    const litresRow = h("div", { class: "row", style: "margin:-4px 0 6px" }, h("label", { style: "margin:0" }, "Litres you will buy"), litres);
+    const homeNote = !typed ? null : h("div", { class: "panel" }, h("div", { class: "sub" }, S.home ? `Compared with filling up at ${S.home.name}.` : H ? "Compared with your last known location. Set a home postcode to be exact." : "Enter your home postcode to see what you save versus filling up at home."),
+      h("div", { class: "row", style: "margin-top:8px" }, homeIn, h("button", { onclick: setHome }, S.home ? "Change home" : "Set home")));
+    if (H) {
+      const away = pool.filter(s => !H.st.some(x => x.id === s.id)), v = [...(away.length ? away : pool)].sort((x, y) => tripCost(x, L) - tripCost(y, L))[0], g = gain(v), good = g > 0.005, fuelSave = L * (hb.price - v.price), drive = fuelSave - g;
+      verdict.replaceChildren(h("div", { class: "panel" }, h("div", { class: "verdict" + (good ? "" : " no") }, good ? `Worth the drive to ${v.city}: saves ${p2(g)} €` : `Fill up at home: the drive to ${v.city} would not pay`),
+        h("p", { class: "note" }, `At home: ${hb.name}, ${hb.city}, ${p3(hb.price)} €/l, ${p1(hb.dh)} km from ${H.label}.`),
+        h("p", { class: "note" }, `There: ${v.name}, ${v.city}, ${p3(v.price)} €/l, ${p1(v.dh)} km from ${H.label}.`),
+        h("p", { class: "note" }, `On ${p0(L)} l the fuel is ${p2(Math.abs(fuelSave))} € ${fuelSave >= 0 ? "cheaper" : "dearer"}, the extra driving costs ${p2(drive)} €, so you ${good ? "save" : "lose"} ${p2(Math.abs(g))} € net.`)), ...[litresRow, homeNote].filter(Boolean));
+    } else verdict.replaceChildren(h("div", { class: "panel" }, value === nearest
       ? h("div", null, h("b", null, "Worth it? No. "), `${nearest.name} in ${nearest.city} is the nearest station and also the best value. Driving further does not pay.`)
-      : h("div", null, h("b", null, `Worth the drive: ${value.name}, ${value.city}. `), `${p1(value.d)} km away. After the fuel for the drive there and back it saves ${p2(gain(value))} € on ${p0(L)} l, compared with the nearest station (${nearest.city}).`)),
-      h("div", { class: "row", style: "margin:-4px 0 6px" }, h("label", { style: "margin:0" }, "Litres you will buy"), litres));
+      : h("div", null, h("b", null, `Worth the drive: ${value.name}, ${value.city}. `), `${p1(value.d)} km away. After the fuel for the drive there and back it saves ${p2(gain(value))} € on ${p0(L)} l, compared with the nearest station (${nearest.city}).`)), ...[litresRow, homeNote].filter(Boolean));
     list.replaceChildren(h("div", { class: "board" }, rows.slice(0, 12).map(row)),
       ...(far.length ? [h("h2", { style: "font-size:20px" }, "Further away, still worth the ride"), h("div", { class: "board" }, far.map((s, i) => row(s, rows.slice(0, 12).length + i)))] : []));
   }
@@ -236,7 +255,17 @@ function renderNear() {
       status(out, "Loading prices…");
       const all = (await api.stationsWithin(me.lat, me.lon, district ? 9 : Math.max(30, +radius.value))).map(s => ({ ...s, d: haversineKm(me.lat, me.lon, s.lat, s.lon) }));
       if (id !== runId) return;   // a newer search started while this one was loading
-      cur = { all, me, label, district, rows: [] }; filter(); draw();
+      let home = null;
+      const b = label && label !== "your last known position" ? (S.home || S.lastLoc) : null;
+      if (b && haversineKm(b.lat, b.lon, me.lat, me.lon) > 1.5) {
+        try {
+          const st = (await api.stationsWithin(b.lat, b.lon, 8)).map(s => { const d = haversineKm(b.lat, b.lon, s.lat, s.lon); return { ...s, d, dh: d }; });
+          if (id !== runId) return;
+          all.forEach(s => { s.dh = haversineKm(b.lat, b.lon, s.lat, s.lon); });
+          if (st.length) home = { st, label: S.home ? S.home.name : "your last location" };
+        } catch { /* compare without home */ }
+      }
+      cur = { all, me, label, district, rows: [], home }; filter(); draw();
     } catch (e) { fail(out, e); }
   };
   const go = async (typed, tapped) => {
