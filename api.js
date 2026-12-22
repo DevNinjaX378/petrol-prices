@@ -71,6 +71,22 @@ export function makeApi(getSettings, doFetch = (...a) => fetch(...a)) {
       const r = j.routes?.[0]; if (!r) throw new Error("No driving route found between those places.");
       return { coords: r.geometry.coordinates, km: r.distance / 1000, min: r.duration / 60 };
     },
+    // Up to three ways to drive there, fastest first, each with the main roads it uses.
+    async routes(from, to) {
+      const j = await get(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson&alternatives=true&steps=true`, "Routing");
+      const rs = j.routes || []; if (!rs.length) throw new Error("No driving route found between those places.");
+      const fast = rs[0], out = [];
+      for (const r of rs) {
+        if (r.distance > fast.distance * 1.6 || r.duration > fast.duration * 1.6) continue;
+        const roads = new Map();
+        for (const l of r.legs || []) for (const s of l.steps || []) { const k = (s.ref || s.name || "").split(";")[0].trim(); if (k) roads.set(k, (roads.get(k) || 0) + s.distance); }
+        const ranked = [...roads.entries()].sort((a, b) => b[1] - a[1]), refs = ranked.filter(([k]) => /^[A-Z]{1,2}\s?\d/.test(k));
+        const via = (refs.length ? refs : ranked).slice(0, 2).map(e => e[0]).join(", ");
+        if (out.some(o => Math.abs(o.km - r.distance / 1000) < 0.5 && Math.abs(o.min - r.duration / 60) < 1)) continue;
+        out.push({ coords: r.geometry.coordinates, km: r.distance / 1000, min: r.duration / 60, via });
+      }
+      return out.slice(0, 3);
+    },
     // The same trip with a stop at the station: exact distance to it and from it to the destination.
     async via(from, st, to, direct) {
       const j = await get(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${st.lon},${st.lat};${to.lon},${to.lat}?overview=false`, "Routing");

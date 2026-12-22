@@ -18,18 +18,20 @@
 </header>
 <main>
   <section id="tab-near" role="tabpanel"></section>
+  <section id="tab-areas" role="tabpanel" hidden></section>
+  <section id="tab-sts" role="tabpanel" hidden></section>
   <section id="tab-at" role="tabpanel" hidden></section>
   <section id="tab-trip" role="tabpanel" hidden></section>
-  <section id="tab-fav" role="tabpanel" hidden></section>
   <section id="tab-more" role="tabpanel" hidden></section>
   <footer>Prices: E-Control Spritpreisrechner. Routes: OSRM. Places: Open-Meteo and Zippopotam. Distances and detour costs are estimates.</footer>
 </main>
 <nav id="tabs" role="tablist">
   <button role="tab" data-tab="near" aria-selected="true">Around me</button>
+  <button role="tab" data-tab="areas" aria-selected="false">Areas</button>
+  <button role="tab" data-tab="sts" aria-selected="false">Stations</button>
   <button role="tab" data-tab="at" aria-selected="false">Austria</button>
   <button role="tab" data-tab="trip" aria-selected="false">Trip</button>
-  <button role="tab" data-tab="fav" aria-selected="false">Saved</button>
-  <button role="tab" data-tab="more" aria-selected="false">More</button>
+  <button role="tab" data-tab="more" aria-selected="false">Settings</button>
 </nav>
 <script type="module" src="app.js"></script>
 </body>
