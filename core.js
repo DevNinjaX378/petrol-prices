@@ -37,10 +37,10 @@ export function samplePoints(route, stepKm) {
 }
 
 // E-Control by-address reply -> stations that are open and have a price for the fuel.
-export function parseStations(json, fuel = "SUP") {
+export function parseStations(json, fuel = "SUP", keepClosed = false) {
   return (Array.isArray(json) ? json : []).map(s => {
     const p = (s.prices || []).find(x => x.fuelType === fuel && x.amount > 0), l = s.location || {};
-    if (!p || s.open === false || typeof l.latitude !== "number" || typeof l.longitude !== "number") return null;
+    if (!p || (s.open === false && !keepClosed) || typeof l.latitude !== "number" || typeof l.longitude !== "number") return null;
     const o = s.offerInformation || {}, pay = s.paymentMethods || {}, ct = s.contact || {};
     return { id: s.id, name: (s.name || "Station").trim(), address: l.address || "", city: l.city || "", postal: l.postalCode || "", lat: l.latitude, lon: l.longitude, price: p.amount, open: s.open !== false,
       hours: (s.openingHours || []).map(x => ({ day: x.day, from: x.from, to: x.to })), tel: ct.telephone || "", web: ct.website || "", unattended: !!o.unattended, selfService: !!o.selfService,

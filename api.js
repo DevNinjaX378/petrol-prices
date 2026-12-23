@@ -14,19 +14,19 @@ export function makeApi(getSettings, doFetch = (...a) => fetch(...a)) {
   const enc = encodeURIComponent;
   return {
     clear() { cache.clear(); },
-    async stationsAround(lat, lon) {
-      const { ecBase, fuel } = getSettings(), key = fuel + lat.toFixed(3) + lon.toFixed(3), hit = cache.get(key);
+    async stationsAround(lat, lon, closed = false) {
+      const { ecBase, fuel } = getSettings(), key = (closed ? "c" : "") + fuel + lat.toFixed(3) + lon.toFixed(3), hit = cache.get(key);
       if (hit && Date.now() - hit.at < TTL) return hit.list;
-      const json = await get(`${ecBase}/search/gas-stations/by-address?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&fuelType=${fuel}&includeClosed=false`, "Price service");
-      const list = parseStations(json, fuel); cache.set(key, { at: Date.now(), list }); return list;
+      const json = await get(`${ecBase}/search/gas-stations/by-address?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&fuelType=${fuel}&includeClosed=${closed}`, "Price service");
+      const list = parseStations(json, fuel, closed); cache.set(key, { at: Date.now(), list }); return list;
     },
     // Stations within r km. One E-Control query only returns the stations nearest its point, so wide searches ask around a ring of points and merge.
-    async stationsWithin(lat, lon, r) {
+    async stationsWithin(lat, lon, r, closed = false) {
       const pts = [[lat, lon]], kx = 111.32 * Math.cos(lat * Math.PI / 180);
       const ring = (d, n) => { for (let i = 0; i < n; i++) { const t = 2 * Math.PI * i / n; pts.push([lat + d * Math.cos(t) / 110.574, lon + d * Math.sin(t) / kx]); } };
       if (r > 6) ring(r * 0.55, 6);
       if (r > 20) ring(r * 0.95, 10);
-      const res = await Promise.allSettled(pts.map(p => this.stationsAround(p[0], p[1])));
+      const res = await Promise.allSettled(pts.map(p => this.stationsAround(p[0], p[1], closed)));
       const ok = res.filter(x => x.status === "fulfilled").map(x => x.value);
       if (!ok.length) throw res[0].reason;
       return mergeStations(ok);
