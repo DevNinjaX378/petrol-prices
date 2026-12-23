@@ -179,7 +179,28 @@ function renderAddPanels(box) {
     } catch (e) { fail(out, e); }
   };
   input.addEventListener("keydown", e => { if (e.key === "Enter") add(); });
-  box.replaceChildren(h("details", { class: "add" }, h("summary", null, "Add an area"), h("div", { class: "row" }, input, h("button", { class: "primary", onclick: add }, "Add")), out));
+  const sg = suggest(input, r => { S.areas.push({ name: r.name, lat: r.lat, lon: r.lon }); save(); renderFav("areas"); });
+  box.replaceChildren(h("details", { class: "add" }, h("summary", null, "Add an area"), h("div", { class: "row" }, input, h("button", { class: "primary", onclick: add }, "Add")), sg, out));
+}
+
+// Suggestions under a text box while typing. Returns the list to place under the box; onPick gets the chosen place.
+function suggest(input, onPick) {
+  const box = h("div", { class: "sugg", hidden: true }); let n = 0, timer;
+  const hide = () => { n++; clearTimeout(timer); box.hidden = true; box.replaceChildren(); };
+  input.addEventListener("input", e => {
+    if (e.isTrusted === false) return;
+    clearTimeout(timer); const q = input.value.trim(), id = ++n;
+    if (q.length < 2 || /^\d+$/.test(q)) { box.hidden = true; box.replaceChildren(); return; }
+    timer = setTimeout(async () => {
+      try {
+        const list = await api.suggest(q, S.settings.country); if (id !== n) return;
+        box.replaceChildren(...list.map(r => h("button", { type: "button", onmousedown: e => e.preventDefault(), onclick: () => { hide(); onPick(r); } }, h("b", null, r.name), h("span", { class: "sub" }, r.label.slice(r.name.length)))));
+        box.hidden = !list.length;
+      } catch { /* suggestions are optional */ }
+    }, 250);
+  });
+  input.addEventListener("keydown", e => { if (e.key === "Enter") hide(); });
+  return box;
 }
 
 // ---------- nearby ----------
@@ -285,10 +306,11 @@ function renderNear() {
       if (e.message === BLOCKED && !tapped) return status(out, "Tap Use my location to share where you are. Or type a postcode.");
       fail(out, e); if (e.message === BLOCKED) out.append(h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => location.reload() }, "Reload page"))); }
   };
+  const sugg = suggest(where, r => { where.value = r.name; out.replaceChildren(); run(r, r.label, r.cc || "AT"); });
   const search = () => { const t = where.value.trim(); if (t) go(t); else status(out, "Type a place or postcode first, or tap Use my location.", true); };
   where.addEventListener("keydown", e => { if (e.key === "Enter") search(); });
   drawChips();
-  nearBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Stations near you"), h("div", { class: "row" }, where, h("button", { class: "primary", onclick: search }, "Search")),
+  nearBox.replaceChildren(h("h2", { style: "margin-top:8px" }, "Stations near you"), h("div", { class: "row" }, where, h("button", { class: "primary", onclick: () => { search(); sugg.replaceChildren(); sugg.hidden = true; } }, "Search")), sugg,
     h("div", { class: "row", style: "margin-top:8px" }, h("div", { class: "grow" }, country), h("div", { style: "flex:0 0 100px" }, radius)), h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => go("", true) }, "Use my location")), chips, out, verdict, list);
   // Used by the Saved tab: tapping an area jumps here with its stations.
   renderNear.auto = () => go("", false);
@@ -339,6 +361,7 @@ function renderTrip() {
   const c = S.car, t = S.trip, out = h("div"), result = h("div"), routesBox = h("div"), carBox = h("div", { hidden: !trip });
   const bind = (obj, key, o = {}) => { const i = h("input", { value: obj[key], inputmode: o.text ? "text" : "decimal", "aria-label": o.label }); i.addEventListener("input", () => { obj[key] = o.text ? i.value : (Number.isFinite(num(i.value)) ? num(i.value) : obj[key]); save(); }); return i; };
   const seg = (obj, key, opts) => { const box = h("div", { class: "seg" }); const draw = () => box.replaceChildren(...opts.map(([v, l]) => h("button", { "aria-pressed": String(obj[key] === v), onclick: () => { obj[key] = v; save(); draw(); } }, l))); draw(); return box; };
+  const withSuggest = (label, input) => field(label, h("div", null, input, suggest(input, r => { input.value = r.name; input.dispatchEvent(new Event("input")); })));
   const tv = () => c.timeValue > 0 ? c.timeValue : 10;
   const fuelCost = i => { const b = trip.an[i]?.res.ranked[0]; return b ? { eur: trip.rts[i].km * c.cons / 100 * b.effPerL, best: b } : null; };
   const showResult = () => { const a = trip?.an[trip.sel]; if (a) renderResult(result, a.res, a.ctx); else result.replaceChildren(); };
@@ -359,7 +382,7 @@ function renderTrip() {
       trip.rts.length > 1 ? h("p", { class: "sub" }, `Fuel for the whole trip is priced at the best stop on each route. Your time counts at ${p0(tv())} € per hour${c.timeValue > 0 ? "" : " (set your own below)"}.`) : null);
   };
   const form = h("div", { class: "card" },
-    h("div", { class: "grid" }, field("From", bind(t, "from", { text: true, label: "From" })), field("To", bind(t, "to", { text: true, label: "To" }))),
+    h("div", { class: "grid" }, withSuggest("From", bind(t, "from", { text: true, label: "From" })), withSuggest("To", bind(t, "to", { text: true, label: "To" }))),
     h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => showRoutes(out, drawRoutes, carBox, result) }, "Show routes"), h("button", { onclick: () => { [t.from, t.to] = [t.to, t.from]; save(); trip = null; renderTrip(); } }, "Swap")));
   carBox.append(h("h3", { style: "margin:14px 0 4px" }, "Your car and fuel"), h("div", { class: "card" },
     h("div", { class: "grid" }, field("Tank size (litres)", bind(c, "tankL", { label: "Tank size" })), field("Consumption (l/100 km)", bind(c, "cons", { label: "Consumption" })), field("Keep in reserve (litres)", bind(c, "reserveL", { label: "Reserve" }))),

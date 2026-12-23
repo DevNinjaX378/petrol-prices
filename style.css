@@ -134,3 +134,6 @@ html[data-theme=graphite]{--bg:#f1f1ee;--card:#fafaf8;--ink:#0a0a0a;--sub:#55554
 .route .row{align-items:baseline}
 .route .why{margin-top:8px;font-weight:600}
 .route .why.no{color:var(--sub)}
+.sugg{border:1.5px solid var(--line);border-radius:8px;background:var(--card);margin-top:6px;overflow:hidden}
+.sugg button{display:flex;gap:6px;align-items:baseline;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:46px;padding:10px 12px;font-weight:500}
+.sugg button:last-child{border-bottom:0}

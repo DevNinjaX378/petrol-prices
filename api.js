@@ -78,6 +78,16 @@ export function makeApi(getSettings, doFetch = (...a) => fetch(...a)) {
           .filter(r => !seen.has(r.label) && seen.add(r.label)).sort((x, y) => x.dist - y.dist).slice(0, 5);
       } catch { return []; }
     },
+    // Places that match what has been typed so far, for suggestions while typing. Names that start with the text come first.
+    async suggest(text, country) {
+      const cc = country === undefined ? "AT" : country, q = text.trim();
+      const loc = cc === "AT" ? "&bbox=9.5,46.3,17.2,49.1&lat=48.2&lon=16.4" : "";
+      const p = await get(`https://photon.komoot.io/api/?q=${enc(q)}&limit=10&lang=de${loc}`, "Place search");
+      const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""), nq = norm(q), seen = new Set();
+      return (p.features || []).filter(f => ["place", "boundary"].includes(f.properties?.osm_key) && f.properties.name && (!cc || f.properties.countrycode === cc))
+        .map(f => { const x = f.properties; return { name: x.name, cc: x.countrycode, label: `${x.name}${x.postcode ? " " + x.postcode : ""}, ${x.state || x.country || ""}`.replace(/, $/, ""), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], starts: norm(x.name).startsWith(nq) }; })
+        .filter(r => !seen.has(r.label) && seen.add(r.label)).sort((x, y) => y.starts - x.starts).slice(0, 6);
+    },
     async route(from, to) {
       const j = await get(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`, "Routing");
       const r = j.routes?.[0]; if (!r) throw new Error("No driving route found between those places.");
