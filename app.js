@@ -36,7 +36,7 @@ function todayHours(s, now = viennaNow()) {
   if (!row) return { text: "Closed today", row };
   const f = toMin(row.from), t = toMin(row.to), cur = now.hh * 60 + now.mm;
   if (f === 0 && t === 1440) return { text: "Open 24 hours", row };
-  if (cur >= f && cur < t) return { text: "Open until " + (row.to === "24:00" ? "midnight" : row.to), row };
+  if (cur >= f && cur < t) return { text: "Open until " + (row.to === "24:00" ? "midnight" : row.to), row, left: t - cur };
   return { text: `Hours today ${row.from} to ${row.to}`, row };
 }
 const DAYNAMES = { MO: "Mon", DI: "Tue", MI: "Wed", DO: "Thu", FR: "Fri", SA: "Sat", SO: "Sun", FE: "Holiday" };
@@ -93,11 +93,13 @@ function stRow(s, o = {}) {
     s.tel || s.web ? h("div", { style: "margin-top:6px" }, s.tel ? h("a", { href: telLink(s.tel) }, "Call " + s.tel.replace(/^43(?=\d{9,})/, "+43 ")) : null, s.tel && s.web ? "  " : null, s.web ? h("a", { href: /^https?:/.test(s.web) ? s.web : "https://" + s.web, target: "_blank", rel: "noopener" }, "Website") : null) : null,
     h("div", { class: "actions" }, h("a", { class: "btn go", href: mapsLink(s), target: "_blank", rel: "noopener" }, "Directions"), starBtn(s, o.afterStar),
       h("button", { class: "ghost", onclick: async e => { const t = `${s.name}, ${stationLine(s)}: ${p3(s.price)} €/l`; try { navigator.share ? await navigator.share({ text: t, url: mapsLink(s) }) : (await navigator.clipboard.writeText(t), e.target.textContent = "Copied"); } catch { /* cancelled */ } } }, "Share")));
+  const left = s.open === false ? null : hrs.left, closing = left == null ? null : o.driveMin != null && left < o.driveMin + 5 ? ["Probably closed when you arrive", "bad"] : left <= 45 ? [`Closes in ${hm(left)}`, "warn"] : null;
   const main = h("button", { class: "st-main", "aria-expanded": "false", onclick: () => { const opening = more.hidden; if (opening && !more.firstChild) fill(); more.hidden = !opening; main.setAttribute("aria-expanded", String(opening)); } },
     o.rank != null ? h("span", { class: "rk" }, o.rank) : null,
     h("span", { class: "who", style: o.rank == null ? "grid-column:1/3" : "" }, h("b", null, s.name), h("span", { class: "sub" }, stationLine(s)),
-      h("span", null, s.open === false ? h("span", { class: "tag" }, "Closed now") : null, o.tags?.map(t => h("span", { class: "tag" + (t[1] ? " hot" : "") }, t[0])), open24(s) ? h("span", { class: "tag" }, "24 h") : null, s.unattended ? h("span", { class: "tag" }, "Pay at pump") : null, o.sub ? h("span", { class: "sub", style: "margin-right:8px" }, o.sub) : null, hrs.text && !open24(s) ? h("span", { class: "sub" }, hrs.text) : null)),
-    pr(s.price));
+      h("span", null, s.open === false ? h("span", { class: "tag" }, "Closed now") : null, closing ? h("span", { class: "tag " + closing[1] }, closing[0]) : null, o.tags?.map(t => h("span", { class: "tag" + (t[1] ? " hot" : "") }, t[0])), open24(s) ? h("span", { class: "tag" }, "24 h") : null, s.unattended ? h("span", { class: "tag" }, "Pay at pump") : null),
+      o.sub ? h("span", { class: "sub" }, o.sub) : null, o.worth || null, hrs.text && !open24(s) ? h("span", { class: "sub" }, hrs.text) : null),
+    pr(s.price), h("span", { class: "chev", "aria-hidden": "true" }));
   return h("article", { class: "st" + (o.best ? " best" : "") + (s.open === false ? " closed" : "") }, main, more);
 }
 
@@ -253,7 +255,12 @@ function renderNear() {
     const gain = s => tripCost(nearest, L) - tripCost(s, L);
     const rows = [...base].sort((a, b) => sort === "price" ? a.price - b.price || a.d - b.d : sort === "dist" ? a.d - b.d : tripCost(a, L) - tripCost(b, L));
     const far = pool.filter(s => !base.includes(s) && gain(s) > 0.5).sort((a, b) => gain(b) - gain(a)).slice(0, 5);
-    const row = (s, i) => { const g = gain(s); return stRow(s, { rank: i + 1, best: s === value, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null, s === nearest ? ["Nearest"] : null].filter(Boolean), sub: `${p1(dd(s))} km` + (H ? " from home" : "") + (s === nearest ? "" : g > 0.005 ? `, saves ${p2(g)} € vs ${H ? "home" : "nearest"}` : `, costs ${p2(-g)} € more than ${H ? "home" : "nearest"}`) }); };
+    const row = (s, i) => {
+      const g = gain(s), km = dd(s), min = Math.round(km * ROAD / 50 * 60);
+      const worth = s.open === false ? null : s === nearest ? h("span", { class: "worth even" }, H ? "Your usual fill-up" : "Closest")
+        : g > 0.05 ? h("span", { class: "worth yes" }, `Worth it: saves ${p2(g)} €`) : g < -0.05 ? h("span", { class: "worth no" }, `Not worth it: costs ${p2(-g)} € more`) : h("span", { class: "worth even" }, "About the same");
+      return stRow(s, { rank: i + 1, best: s === value, driveMin: min, worth, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null].filter(Boolean), sub: `${p1(km)} km${H ? " from home" : ""}, about ${min} min` });
+    };
     const litresRow = h("div", { class: "row", style: "margin:-4px 0 6px" }, h("label", { style: "margin:0" }, "Litres you will buy"), litres);
     const homeNote = !typed ? null : h("div", { class: "panel" }, h("div", { class: "sub" }, S.home ? `Compared with filling up at ${S.home.name}.` : H ? "Compared with your last known location. Set a home postcode to be exact." : "Enter your home postcode to see what you save versus filling up at home."),
       h("div", { class: "row", style: "margin-top:8px" }, homeIn, h("button", { onclick: setHome }, S.home ? "Change home" : "Set home")));
@@ -449,17 +456,18 @@ function renderResult(box, res, ctx) {
   if (!best) parts.push(h("div", { class: "status err" }, res.noStopNeeded ? "No station within your distance limit." : `No reachable station within ${S.settings.maxOff} km of the route. Raise the distance limit or fill up before you leave.`));
   else {
     const links = [h("a", { class: "btn primary", href: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.name)}&destination=${encodeURIComponent(to.name)}&waypoints=${best.lat},${best.lon}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Route via this stop"), h("a", { class: "btn", href: mapsLink(best), target: "_blank", rel: "noopener" }, "Directions")];
-    parts.push(h("div", { class: "card best" }, h("div", { class: "row top" }, h("div", { class: "grow" }, h("span", { class: "chip good" }, "Best stop"), h("h3", { style: "margin-top:6px" }, best.name), h("div", { class: "sub" }, stationLine(best))), pr(best.price), starBtn(best)),
+    const stopWorth = r => r.extraKm < 0.4 ? ["yes", "Right on your route"] : r.savingEur >= 1 ? ["yes", `Worth the detour: saves ${p2(r.savingEur)} €`] : r.savingEur >= 0.2 ? ["even", `Small saving: ${p2(r.savingEur)} €`] : ["no", "Not worth a detour unless you need fuel"];
+    const bw = stopWorth(best);
+    parts.push(h("div", { class: "card best" }, h("div", { class: "verdict" + (bw[0] === "no" ? " no" : bw[0] === "even" ? " mid" : "") }, bw[1]), h("div", { class: "row top" }, h("div", { class: "grow" }, h("span", { class: "chip good" }, "Best stop"), h("h3", { style: "margin-top:6px" }, best.name), h("div", { class: "sub" }, stationLine(best))), pr(best.price), starBtn(best)),
       h("p", { style: "margin:8px 0" }, `Leave the motorway about km ${p0(best.alongKm * K)} of ${p0(rt.km)} (around ${hm(minAt(best.alongKm))} into the trip). `, best.exact ? "" : h("span", { class: "warn" }, "Detour is an estimate. "),
         `Detour ${p1(best.extraKm)} km, ${p0(best.extraMin)} min. You arrive with ${p1(Math.max(0, best.arrivalL))} l and buy ${p1(best.buyL)} l.`),
       h("div", null, h("span", { class: "chip" }, `True price ${p3(best.effPerL)} €/l`), h("span", { class: "chip" }, `Total ${p2(best.totalEur)} €`), best.savingEur > 0.05 ? h("span", { class: "chip" }, `Saves about ${p2(best.savingEur)} € vs a typical stop`) : null),
       !best.finishes ? h("p", { class: "warn" }, "This trip is longer than one tank: you will need another stop after this one.") : null, h("div", { class: "actions" }, links)));
     parts.push(h("h2", null, "Price along the route"), h("div", { class: "card" }, chart(res, ctx)),
       h("p", { class: "sub" }, "Each dot is a station. Height is the true price per litre (pump price plus the cost of the detour spread over the litres you buy). Shaded area: you can still get there on your fuel."));
-    const trs = res.ranked.slice(0, 8).map(r => h("tr", null, h("td", null, h("b", null, r.name), h("div", { class: "sub" }, r.city)), h("td", null, p3(r.price)), h("td", null, p3(r.effPerL)), h("td", null, p0(r.alongKm * K)),
-      h("td", null, (r.exact ? "" : "~") + p1(r.extraKm) + " km"), h("td", null, p1(r.buyL)), h("td", null, starBtn(r))));
-    const heads = ["Station", "Pump €/l", "True €/l", "Km", "Detour", "Buy l", ""].map(x => h("th", null, x));
-    parts.push(h("h2", null, "Top stops"), h("div", { class: "card scroll" }, h("table", null, h("thead", null, h("tr", null, heads)), h("tbody", null, trs))));
+    const stops = res.ranked.slice(0, 8).map((r, n) => { const w = stopWorth(r); return stRow(r, { rank: n + 1, best: n === 0, driveMin: minAt(r.alongKm), worth: h("span", { class: "worth " + w[0] }, w[1]),
+      sub: `Km ${p0(r.alongKm * K)}, detour ${r.exact ? "" : "~"}${p1(r.extraKm)} km, true price ${p3(r.effPerL)} €/l` }); });
+    parts.push(h("h2", null, "Top stops"), h("div", { class: "board" }, stops));
   }
   if (res.unreachable.length) parts.push(h("p", { class: "sub" }, `${res.unreachable.length} station${res.unreachable.length > 1 ? "s" : ""} along the route ${res.unreachable.length > 1 ? "lie" : "lies"} beyond your reserve and ${res.unreachable.length > 1 ? "are" : "is"} shown in grey on the chart.`));
   box.replaceChildren(...parts);
