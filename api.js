@@ -64,7 +64,19 @@ export function makeApi(getSettings, doFetch = (...a) => fetch(...a)) {
         }
       }
       const j = await get(`https://geocoding-api.open-meteo.com/v1/search?name=${enc(q)}&count=6&language=en&format=json${cc ? "&countryCode=" + cc : ""}`, "Place search");
-      return (j.results || []).map(r => ({ name: r.name, cc: r.country_code, label: [r.name, r.admin1, r.country_code && r.country_code !== "AT" ? r.country : ""].filter(Boolean).join(", "), lat: r.latitude, lon: r.longitude }));
+      const hits = (j.results || []).map(r => ({ name: r.name, cc: r.country_code, label: [r.name, r.admin1, r.country_code && r.country_code !== "AT" ? r.country : ""].filter(Boolean).join(", "), lat: r.latitude, lon: r.longitude }));
+      if (hits.length || /^\d+$/.test(q)) return hits;
+      // Nothing found: try a search that forgives typos and partial names, closest spelling first.
+      try {
+        const bbox = cc === "AT" ? "&bbox=9.5,46.3,17.2,49.1" : "";
+        const p = await get(`https://photon.komoot.io/api/?q=${enc(q)}&limit=10&lang=de${bbox}`, "Place search");
+        const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+        const seen = new Set();
+        return (p.features || []).filter(f => ["place", "boundary"].includes(f.properties?.osm_key) && f.properties.name && (!cc || f.properties.countrycode === cc))
+          .map(f => { const x = f.properties; return { name: x.name, cc: x.countrycode, label: `${x.name}${x.postcode ? " " + x.postcode : ""}, ${x.state || x.country || ""}`.replace(/, $/, ""), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], fuzzy: true, dist: lev(norm(q), norm(x.name)) }; })
+          .filter(r => !seen.has(r.label) && seen.add(r.label)).sort((x, y) => x.dist - y.dist).slice(0, 5);
+      } catch { return []; }
     },
     async route(from, to) {
       const j = await get(`https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson`, "Routing");

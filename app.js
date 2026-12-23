@@ -277,8 +277,10 @@ function renderNear() {
       }
       const found = await api.geocode(typed, S.settings.country);
       if (!found.length) return status(out, `Could not find "${typed}"${S.settings.country ? " in " + COUNTRIES[S.settings.country] : ""}. Try a town name or a postcode, or change the country.`, true);
+      if (found[0].fuzzy && found[0].dist > 1) return out.replaceChildren(h("div", { class: "panel" }, h("div", { class: "sub" }, `No exact match for “${typed}”. Did you mean:`),
+        found.map(r => h("div", { class: "row", style: "margin-top:6px" }, h("span", { class: "grow" }, r.label), h("button", { onclick: () => { where.value = r.name; run(r, r.label, r.cc || "AT"); } }, "Show")))));
       const cc = found[0].cc || S.settings.country || "AT", m = /^1(\d\d)0$/.exec(typed.trim());
-      run(found[0], found[0].label, cc, m && cc === "AT" && ADJ[+m[1]] ? +m[1] : 0);
+      run(found[0], found[0].fuzzy ? `${found[0].label} (closest match for “${typed}”)` : found[0].label, cc, m && cc === "AT" && ADJ[+m[1]] ? +m[1] : 0);
     } catch (e) {
       if (e.message === BLOCKED && !tapped) return status(out, "Tap Use my location to share where you are. Or type a postcode.");
       fail(out, e); if (e.message === BLOCKED) out.append(h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => location.reload() }, "Reload page"))); }
