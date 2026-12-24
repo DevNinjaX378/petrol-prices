@@ -391,9 +391,12 @@ function renderTrip() {
       }),
       trip.rts.length > 1 ? h("p", { class: "sub" }, `Fuel for the whole trip is priced at the best stop on each route. Your time counts at ${p0(tv())} € per hour${c.timeValue > 0 ? "" : " (set your own below)"}.`) : null);
   };
+  const doSwap = () => { [t.from, t.to] = [t.to, t.from]; save(); const had = !!trip; trip = null; renderTrip(); if (had) tripBox.querySelector(".showroutes")?.click(); };
   const form = h("div", { class: "card" },
-    h("div", { class: "grid" }, withSuggest("From", bind(t, "from", { text: true, label: "From" })), withSuggest("To", bind(t, "to", { text: true, label: "To" }))),
-    h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => showRoutes(out, drawRoutes, carBox, result) }, "Show routes"), h("button", { onclick: () => { [t.from, t.to] = [t.to, t.from]; save(); trip = null; renderTrip(); } }, "Swap")));
+    withSuggest("From", bind(t, "from", { text: true, label: "From" })),
+    h("div", { class: "swaprow" }, h("button", { class: "swap", "aria-label": "Swap start and destination", onclick: doSwap }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: "M8 4v16M8 20l-4-4M8 20l4-4M16 20V4M16 4l-4 4M16 4l4 4" })))),
+    withSuggest("To", bind(t, "to", { text: true, label: "To" })),
+    h("div", { class: "actions" }, h("button", { class: "primary showroutes", onclick: () => showRoutes(out, drawRoutes, carBox, result) }, "Show routes"), h("button", { onclick: () => { t.from = ""; t.to = ""; save(); trip = null; renderTrip(); } }, "Clear")));
   carBox.append(h("h3", { style: "margin:14px 0 4px" }, "Your car and fuel"), h("div", { class: "card" },
     h("div", { class: "grid" }, field("Tank size (litres)", bind(c, "tankL", { label: "Tank size" })), field("Consumption (l/100 km)", bind(c, "cons", { label: "Consumption" })), field("Keep in reserve (litres)", bind(c, "reserveL", { label: "Reserve" }))),
     h("div", { style: "margin-top:10px" }, h("label", null, "Fuel in the tank now"), h("div", { class: "row" }, bind(c, "fuelValue", { label: "Fuel now" }), seg(c, "fuelKind", [["percent", "%"], ["litres", "litres"], ["range", "km range"]]))),
@@ -524,7 +527,9 @@ function renderMore() {
       h("p", { class: "sub", style: "margin:0" }, "Prices come from E-Control, the same source as the official Spritpreisrechner. Opening hours follow Austrian public holidays. Price history and the daily trend build up each time you open the app.")),
     h("h2", null, "Backup"), h("div", { class: "panel" }, h("p", { class: "sub", style: "margin-top:0" }, "Saved places, history and settings live in this browser. Copy the text to keep or move them."), box,
       h("div", { class: "actions" }, h("button", { onclick: () => { box.value = JSON.stringify(S, null, 1); } }, "Show backup"),
-        h("button", { onclick: () => { try { S = merge(DEFAULTS, JSON.parse(box.value)); save(); applyTheme(); start(); } catch { status(out, "That text is not a valid backup.", true); } } }, "Restore from text"))));
+        h("button", { onclick: () => { try { S = merge(DEFAULTS, JSON.parse(box.value)); save(); applyTheme(); start(); } catch { status(out, "That text is not a valid backup.", true); } } }, "Restore from text"))),
+    h("h2", null, "Reset"), h("div", { class: "panel" }, h("p", { class: "sub", style: "margin-top:0" }, "Delete everything saved on this device: places, stations, trip, car and settings. Show a backup first if you want to keep it."),
+      h("div", { class: "actions" }, h("button", { class: "danger", onclick: () => { if (confirm(S.settings.lang === "de" ? "Alle gespeicherten Orte, Tankstellen, Fahrten und Einstellungen auf diesem Gerät löschen?" : "Delete all saved places, stations, trips and settings from this device?")) { try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ } location.reload(); } } }, "Reset everything"))));
 }
 function field(label, input) { return h("div", { class: "field" }, h("label", null, label), input); }
 function start() { drawFuel(); for (const t of Object.keys(loaded)) delete loaded[t]; renderNear(); renderTrip(); renderMore(); showTab(currentTab()); }

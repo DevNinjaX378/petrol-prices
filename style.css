@@ -154,3 +154,7 @@ html[data-theme=graphite]{--bg:#f1f1ee;--card:#fbfbf9;--ink:#0a0a0a;--sub:#55554
 @media (min-width:700px){.pr.big{font-size:132px}}
 @media (max-width:380px){.pr.big{font-size:88px}.state{grid-template-columns:112px 1fr 70px;gap:6px}}
 [hidden]{display:none!important}
+.swaprow{display:flex;justify-content:flex-end;margin:-6px 0 -6px;position:relative;z-index:1}
+button.swap{width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;background:var(--card);box-shadow:var(--sh),inset 0 0 0 1.5px var(--line)}
+button.swap svg{width:22px;height:22px;fill:none;stroke:var(--acc);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button.danger{background:var(--badbg);color:var(--badink)}
