@@ -1,6 +1,6 @@
-import { buildRoute, samplePoints, mergeStations, fuelLitres, shortlist, rank, haversineKm } from "./core.js?v=2.3";
-import { makeApi } from "./api.js?v=2.3";
-import { startI18n } from "./i18n.js?v=2.3";
+import { buildRoute, samplePoints, mergeStations, fuelLitres, shortlist, rank, haversineKm } from "./core.js?v=2.4";
+import { makeApi } from "./api.js?v=2.4";
+import { startI18n } from "./i18n.js?v=2.4";
 
 // ---------- small helpers ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -44,7 +44,7 @@ const noonNote = () => { const n = viennaNow(); return n.hh < 12 ? `Stations may
 
 // ---------- saved state ----------
 const KEY = "sprit.v1";
-const VERSION = "2.3";
+const VERSION = "2.4";
 const DEFAULTS = {
   areas: [{ name: "Klosterneuburg", lat: 48.3053, lon: 16.3246 }, { name: "Tulln", lat: 48.3317, lon: 16.0558 }, { name: "Vienna", lat: 48.2082, lon: 16.3738 }],
   stations: [], hist: {},
@@ -77,8 +77,8 @@ const spark = key => {
 };
 
 // Viability scale: net saving in € -> 0 (not worth it) .. 4 (great deal). Austrian prices can only rise at 12:00, so before noon a good deal is urgent.
-const SCALE = ["Not worth it", "Hardly worth it", "Worth it", "Definitely worth it", "Great deal"];
-const viaLevel = net => net <= 0.05 ? 0 : net < 0.4 ? 1 : net < 1.2 ? 2 : net < 3 ? 3 : 4;
+const SCALE = ["Not worth it", "Hardly worth it", "Borderline", "Worth it", "Definitely worth it"];
+const viaLevel = net => net <= 0.05 ? 0 : net < 1 ? 1 : net < 2 ? 2 : net < 4 ? 3 : 4;
 const beforeNoon = () => { try { return Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Europe/Vienna" }).format(new Date())) % 24 < 12; } catch { return false; } };
 function scaleBox(net, detail) {
   const lv = viaLevel(net), urgent = lv >= 3 && beforeNoon();
@@ -269,7 +269,7 @@ function renderNear() {
     const row = (s, i) => {
       const g = gain(s), km = dd(s), min = Math.round(km * ROAD / 50 * 60);
       const worth = s.open === false ? null : s === nearest ? h("span", { class: "worth even" }, H ? "Your usual fill-up" : "Closest")
-        : g > 0.05 ? h("span", { class: "worth yes" }, `Worth it: saves ${p2(g)} €`) : g < -0.05 ? h("span", { class: "worth no" }, `Not worth it: costs ${p2(-g)} € more`) : h("span", { class: "worth even" }, "About the same");
+        : g >= 2 ? h("span", { class: "worth yes" }, `Worth it: saves ${p2(g)} €`) : g > 0.05 ? h("span", { class: "worth even" }, `Small saving: ${p2(g)} €`) : g < -0.05 ? h("span", { class: "worth no" }, `Not worth it: costs ${p2(-g)} € more`) : h("span", { class: "worth even" }, "About the same");
       return stRow(s, { rank: i + 1, best: s === value, driveMin: min, worth, tags: [s === value ? ["Best value", 1] : null, s === cheapest ? ["Cheapest"] : null].filter(Boolean), sub: `${p1(km)} km${H ? " from home" : ""}, about ${min} min` });
     };
     const litresRow = h("div", { class: "row", style: "margin:-4px 0 6px" }, h("label", { style: "margin:0" }, "Litres you will buy"), litres);
@@ -471,7 +471,7 @@ function renderResult(box, res, ctx) {
   if (!best) parts.push(h("div", { class: "status err" }, res.noStopNeeded ? "No station within your distance limit." : `No reachable station within ${S.settings.maxOff} km of the route. Raise the distance limit or fill up before you leave.`));
   else {
     const link = h("a", { class: "btn primary", href: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.name)}&destination=${encodeURIComponent(to.name)}&waypoints=${best.lat},${best.lon}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Route via this stop");
-    const stopWorth = r => r.extraKm < 0.4 ? ["yes", "Right on your route"] : r.savingEur >= 1 ? ["yes", `Worth the detour: saves ${p2(r.savingEur)} €`] : r.savingEur >= 0.2 ? ["even", `Small saving: ${p2(r.savingEur)} €`] : ["no", "Not worth a detour unless you need fuel"];
+    const stopWorth = r => r.extraKm < 0.4 ? ["yes", "Right on your route"] : r.savingEur >= 2 ? ["yes", `Worth the detour: saves ${p2(r.savingEur)} €`] : r.savingEur >= 0.2 ? ["even", `Small saving: ${p2(r.savingEur)} €`] : ["no", "Not worth a detour unless you need fuel"];
     const bw = stopWorth(best);
     const mk = (r, n) => { const w = stopWorth(r); return stRow(r, { rank: n + 1, best: n === 0, driveMin: minAt(r.alongKm), worth: h("span", { class: "worth " + w[0] }, w[1]),
       sub: `Km ${p0(r.alongKm * K)}, detour ${r.exact ? "" : "~"}${p1(r.extraKm)} km, true price ${p3(r.effPerL)} €/l` }); };

@@ -169,3 +169,4 @@ details.more{margin-top:10px}details.more summary{cursor:pointer;padding:10px 4p
 .route .verdict .vt{font-size:16px}
 .ver{font:600 11px/1 var(--body);color:var(--sub);align-self:center;margin-left:6px;opacity:.8}
 button.update{display:block;width:100%;border-radius:0;min-height:44px;background:var(--acc);color:#fff;font-weight:700;position:sticky;top:0;z-index:50}
+.verdict.lv2{background:var(--warnbg);color:var(--warn)}

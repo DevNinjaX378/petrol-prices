@@ -1,5 +1,5 @@
 // Network layer: E-Control prices, Open-Meteo geocoding, OSRM routing. Pass a fetch to test it offline.
-import { parseStations, mergeStations } from "./core.js?v=2.3";
+import { parseStations, mergeStations } from "./core.js?v=2.4";
 
 export const STATES = { 1: "Burgenland", 2: "Kärnten", 3: "Niederösterreich", 4: "Oberösterreich", 5: "Salzburg", 6: "Steiermark", 7: "Tirol", 8: "Vorarlberg", 9: "Wien" };
 
