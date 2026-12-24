@@ -1,6 +1,6 @@
-import { buildRoute, samplePoints, mergeStations, fuelLitres, shortlist, rank, haversineKm } from "./core.js";
-import { makeApi } from "./api.js";
-import { startI18n } from "./i18n.js";
+import { buildRoute, samplePoints, mergeStations, fuelLitres, shortlist, rank, haversineKm } from "./core.js?v=2.3";
+import { makeApi } from "./api.js?v=2.3";
+import { startI18n } from "./i18n.js?v=2.3";
 
 // ---------- small helpers ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -44,6 +44,7 @@ const noonNote = () => { const n = viennaNow(); return n.hh < 12 ? `Stations may
 
 // ---------- saved state ----------
 const KEY = "sprit.v1";
+const VERSION = "2.3";
 const DEFAULTS = {
   areas: [{ name: "Klosterneuburg", lat: 48.3053, lon: 16.3246 }, { name: "Tulln", lat: 48.3317, lon: 16.0558 }, { name: "Vienna", lat: 48.2082, lon: 16.3738 }],
   stations: [], hist: {},
@@ -75,6 +76,16 @@ const spark = key => {
   return svg("svg", { class: "spark", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Price over ${ks.length} days` }, svg("polyline", { points: v.map((x, i) => `${(i / (v.length - 1) * W).toFixed(1)},${(H - 2 - (x - lo) / (hi - lo || 1) * (H - 4)).toFixed(1)}`).join(" "), fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
 };
 
+// Viability scale: net saving in € -> 0 (not worth it) .. 4 (great deal). Austrian prices can only rise at 12:00, so before noon a good deal is urgent.
+const SCALE = ["Not worth it", "Hardly worth it", "Worth it", "Definitely worth it", "Great deal"];
+const viaLevel = net => net <= 0.05 ? 0 : net < 0.4 ? 1 : net < 1.2 ? 2 : net < 3 ? 3 : 4;
+const beforeNoon = () => { try { return Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Europe/Vienna" }).format(new Date())) % 24 < 12; } catch { return false; } };
+function scaleBox(net, detail) {
+  const lv = viaLevel(net), urgent = lv >= 3 && beforeNoon();
+  return h("div", { class: "verdict lv" + lv },
+    h("div", { class: "vtop" }, h("span", { class: "vt" }, urgent ? "Do it now" : SCALE[lv]), h("span", { class: "meter", role: "img", "aria-label": SCALE[lv] }, [1, 2, 3, 4].map(i => h("i", { class: i <= lv ? "on" : "" })))),
+    detail ? h("div", { class: "vd" }, detail) : null, urgent ? h("div", { class: "vd" }, "Prices can go up at 12:00. Fill up before then.") : null);
+}
 const status = (box, text, err) => { box.replaceChildren(text ? h("div", { class: "status" + (err ? " err" : "") }, text) : ""); };
 const fail = (box, e) => status(box, e.message || String(e), true);
 const stationLine = st => [st.address, [st.postal, st.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
@@ -266,11 +277,11 @@ function renderNear() {
       h("div", { class: "row", style: "margin-top:8px" }, homeIn, h("button", { onclick: setHome }, S.home ? "Change home" : "Set home")));
     if (H) {
       const away = pool.filter(s => !H.st.some(x => x.id === s.id)), v = [...(away.length ? away : pool)].sort((x, y) => tripCost(x, L) - tripCost(y, L))[0], g = gain(v), good = g > 0.005, fuelSave = L * (hb.price - v.price), drive = fuelSave - g;
-      verdict.replaceChildren(h("div", { class: "panel" }, h("div", { class: "verdict" + (good ? "" : " no") }, good ? `Worth the drive to ${v.city}: saves ${p2(g)} €` : `Fill up at home: the drive to ${v.city} would not pay`),
+      verdict.replaceChildren(h("div", { class: "panel" }, scaleBox(g, good ? `The drive to ${v.city} saves ${p2(g)} € net` : `Fill up at home: the drive to ${v.city} would not pay`),
         h("div", { class: "sub", style: "margin-top:8px" }, "At home"), h("div", { class: "board" }, stRow(hb, { sub: `${p1(hb.dh)} km from home` })),
         h("div", { class: "sub", style: "margin-top:8px" }, "There"), h("div", { class: "board" }, stRow(v, { sub: `${p1(v.dh)} km from home` })),
         h("p", { class: "note" }, `On ${p0(L)} l the fuel is ${p2(Math.abs(fuelSave))} € ${fuelSave >= 0 ? "cheaper" : "dearer"}, the extra driving costs ${p2(drive)} €, so you ${good ? "save" : "lose"} ${p2(Math.abs(g))} € net.`)), ...[litresRow, homeNote].filter(Boolean));
-    } else verdict.replaceChildren(h("div", { class: "panel" }, h("div", { class: "verdict" + (value === nearest ? " no" : "") }, value === nearest ? "Not worth driving further" : `Worth the drive: ${value.name}, ${value.city}`),
+    } else verdict.replaceChildren(h("div", { class: "panel" }, scaleBox(value === nearest ? 0 : gain(value), value === nearest ? "Not worth driving further" : `${value.name}, ${value.city}: saves ${p2(gain(value))} € net`),
       h("p", { class: "note", style: "margin:0 0 8px" }, value === nearest ? `${nearest.name} in ${nearest.city} is the nearest station and also the best value. Driving further does not pay.`
         : `${p1(value.d)} km away. After the fuel for the drive there and back it saves ${p2(gain(value))} € on ${p0(L)} l, compared with the nearest station (${nearest.city}).`),
       h("div", { class: "board" }, stRow(value, { sub: `${p1(dd(value))} km` }))), ...[litresRow, homeNote].filter(Boolean));
@@ -383,7 +394,7 @@ function renderTrip() {
       ...trip.rts.map((r, i) => {
         const dm = r.min - fast.min, dk = r.km - fast.km, fc = fuelCost(i), f0 = fuelCost(0);
         let why = null;
-        if (i > 0 && fc && f0) { const saved = f0.eur - fc.eur, net = saved - dm / 60 * tv(); why = h("div", { class: "verdict" + (net > 0.05 ? "" : " no") }, net > 0.05 ? `Worth it: saves ${p2(net)} € after your time` : `Not worth it: ${p2(Math.max(0, saved))} € cheaper fuel for ${p0(dm)} min more`); }
+        if (i > 0 && fc && f0) { const saved = f0.eur - fc.eur, net = saved - dm / 60 * tv(); why = scaleBox(net, net > 0.05 ? `Saves ${p2(net)} € after your time, ${p0(dm)} min more` : `${p2(Math.max(0, saved))} € cheaper fuel for ${p0(dm)} min more`); }
         return h("button", { class: "route", "aria-pressed": String(trip.sel === i), onclick: () => { trip.sel = i; drawRoutes(); showResult(); } },
           h("div", { class: "row between" }, h("b", null, hm(r.min)), i === 0 ? h("span", { class: "chip good" }, "Fastest") : h("span", { class: "sub" }, `+${p0(dm)} min`), i === bestI && trip.rts.length > 1 ? h("span", { class: "chip good" }, "Cheapest") : null),
           h("div", { class: "sub" }, `${p0(r.km)} km` + (r.via ? `, via ${r.via}` : "") + (i > 0 ? `, ${dk >= 0 ? "+" : "−"}${p0(Math.abs(dk))} km` : "")),
@@ -394,7 +405,7 @@ function renderTrip() {
   const doSwap = () => { [t.from, t.to] = [t.to, t.from]; save(); const had = !!trip; trip = null; renderTrip(); if (had) tripBox.querySelector(".showroutes")?.click(); };
   const form = h("div", { class: "card" },
     withSuggest("From", bind(t, "from", { text: true, label: "From" })),
-    h("div", { class: "swaprow" }, h("button", { class: "swap", "aria-label": "Swap start and destination", onclick: doSwap }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: "M8 4v16M8 20l-4-4M8 20l4-4M16 20V4M16 4l-4 4M16 4l4 4" })))),
+    h("div", { class: "swaprow" }, h("button", { class: "swap", "aria-label": "Swap start and destination", onclick: doSwap }, (() => { const e = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }); e.append(svg("path", { d: "M8 4v16M8 20l-4-4M8 20l4-4M16 20V4M16 4l-4 4M16 4l4 4" })); return e; })())),
     withSuggest("To", bind(t, "to", { text: true, label: "To" })),
     h("div", { class: "actions" }, h("button", { class: "primary showroutes", onclick: () => showRoutes(out, drawRoutes, carBox, result, showResult) }, "Show routes"), h("button", { onclick: () => { t.from = ""; t.to = ""; save(); trip = null; renderTrip(); } }, "Clear")));
   carBox.append(h("h3", { style: "margin:18px 0 4px" }, "Your car and fuel"), h("div", { class: "card" },
@@ -466,7 +477,7 @@ function renderResult(box, res, ctx) {
       sub: `Km ${p0(r.alongKm * K)}, detour ${r.exact ? "" : "~"}${p1(r.extraKm)} km, true price ${p3(r.effPerL)} €/l` }); };
     const more = res.ranked.slice(3, 8);
     parts.push(h("div", { class: "card best" }, h("h2", { style: "margin:0 0 8px" }, "Best places to fill up"),
-      h("div", { class: "verdict" + (bw[0] === "no" ? " no" : bw[0] === "even" ? " mid" : "") }, bw[1]),
+      scaleBox(best.extraKm < 0.4 ? Math.max(best.savingEur, 0.5) : best.savingEur, bw[1]),
       h("div", { class: "board" }, res.ranked.slice(0, 3).map(mk)),
       h("p", { style: "margin:10px 0 6px" }, `Best stop: leave the motorway about km ${p0(best.alongKm * K)} of ${p0(rt.km)} (around ${hm(minAt(best.alongKm))} into the trip). `, best.exact ? "" : h("span", { class: "warn" }, "Detour is an estimate. "),
         `You arrive with ${p1(Math.max(0, best.arrivalL))} l and buy ${p1(best.buyL)} l, total ${p2(best.totalEur)} €.`),
@@ -504,7 +515,7 @@ function renderCalc() {
   function show() {
     const cons = S.car.cons, tv = S.car.timeValue, gross = (c.here - c.there) * c.litres, fuelCost = c.km * cons / 100 * c.there, mins = c.km / 50 * 60, timeCost = mins / 60 * tv, net = gross - fuelCost - timeCost;
     const perKm = cons / 100 * c.there + tv / 50, breakEven = perKm > 0 && gross > 0 ? gross / perKm : 0;
-    out.replaceChildren(h("div", { class: "panel" }, h("div", { class: "verdict" + (net > 0.005 ? "" : " no") }, net > 0.005 ? `Worth it: saves ${p2(net)} €` : net > -0.005 ? "Break-even" : `Not worth it: costs ${p2(-net)} € more`),
+    out.replaceChildren(h("div", { class: "panel" }, scaleBox(net, net > 0.005 ? `Saves ${p2(net)} €` : net > -0.005 ? "Break-even" : `Costs ${p2(-net)} € more`),
       h("div", { class: "sum" }, h("span", null, "Cheaper price on " + p1(c.litres) + " l"), h("span", null, p2(gross) + " €"), h("span", null, `Fuel for the extra ${p1(c.km)} km`), h("span", null, "−" + p2(fuelCost) + " €"),
         tv > 0 ? [h("span", null, `Your time, about ${p0(mins)} min`), h("span", null, "−" + p2(timeCost) + " €")] : null, h("b", null, "You keep"), h("b", null, p2(net) + " €")),
       h("p", { class: "sub", style: "margin:0" }, breakEven > 0 ? `Break-even: a detour of up to ${p1(breakEven)} km (there and back) still pays off.` : "The other station is not cheaper, so any detour costs you.")));
@@ -532,10 +543,21 @@ function renderMore() {
     h("h2", null, "Backup"), h("div", { class: "panel" }, h("p", { class: "sub", style: "margin-top:0" }, "Saved places, history and settings live in this browser. Copy the text to keep or move them."), box,
       h("div", { class: "actions" }, h("button", { onclick: () => { box.value = JSON.stringify(S, null, 1); } }, "Show backup"),
         h("button", { onclick: () => { try { S = merge(DEFAULTS, JSON.parse(box.value)); save(); applyTheme(); start(); } catch { status(out, "That text is not a valid backup.", true); } } }, "Restore from text"))),
+    h("h2", null, "Version"), h("div", { class: "panel" }, h("p", { class: "sub", style: "margin-top:0" }, `You are on version ${VERSION}. If the app looks old, load the newest copy.`),
+      h("div", { class: "actions" }, h("button", { class: "primary", onclick: reloadLatest }, "Load latest version"))),
     h("h2", null, "Reset"), h("div", { class: "panel" }, h("p", { class: "sub", style: "margin-top:0" }, "Delete everything saved on this device: places, stations, trip, car and settings. Show a backup first if you want to keep it."),
       h("div", { class: "actions" }, h("button", { class: "danger", onclick: () => { if (confirm(S.settings.lang === "de" ? "Alle gespeicherten Orte, Tankstellen, Fahrten und Einstellungen auf diesem Gerät löschen?" : "Delete all saved places, stations, trips and settings from this device?")) { try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ } location.reload(); } } }, "Reset everything"))));
 }
 function field(label, input) { return h("div", { class: "field" }, h("label", null, label), input); }
+// Always fetch a fresh page: a new address skips Safari's cached copy of index.html.
+const reloadLatest = () => { location.replace(location.pathname + "?r=" + Date.now()); };
+async function checkUpdate() {
+  try {
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }); const v = (await r.json()).v;
+    if (v && v !== VERSION) document.body.prepend(h("button", { class: "update", onclick: reloadLatest }, `New version ${v} is ready. Tap to update.`));
+  } catch { /* offline: ignore */ }
+}
+checkUpdate();
 function start() { drawFuel(); for (const t of Object.keys(loaded)) delete loaded[t]; renderNear(); renderTrip(); renderMore(); showTab(currentTab()); }
 start();
 startI18n(S.settings.lang);

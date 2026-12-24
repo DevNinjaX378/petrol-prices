@@ -159,3 +159,13 @@ button.swap{width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;b
 button.swap svg{width:22px;height:22px;fill:none;stroke:var(--acc);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.danger{background:var(--badbg);color:var(--badink)}
 details.more{margin-top:10px}details.more summary{cursor:pointer;padding:10px 4px;font-weight:600;color:var(--acc)}
+.verdict[class*=lv]{padding:12px 14px}
+.verdict .vtop{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.verdict .vt{font-size:19px;font-weight:800;line-height:1.2}.verdict .vd{font-size:14px;font-weight:600;margin-top:4px;opacity:.9}
+.verdict .meter{display:inline-flex;gap:3px;flex:none}.verdict .meter i{width:16px;height:8px;border-radius:4px;background:currentColor;opacity:.2}.verdict .meter i.on{opacity:1}
+.verdict.lv0{background:var(--badbg);color:var(--badink)}.verdict.lv1{background:var(--warnbg);color:var(--warn)}
+.verdict.lv2{background:var(--goodbg);color:var(--goodink)}.verdict.lv3{background:var(--goodbg);color:var(--goodink)}
+.verdict.lv4{background:var(--goodink);color:var(--goodbg)}
+.route .verdict .vt{font-size:16px}
+.ver{font:600 11px/1 var(--body);color:var(--sub);align-self:center;margin-left:6px;opacity:.8}
+button.update{display:block;width:100%;border-radius:0;min-height:44px;background:var(--acc);color:#fff;font-weight:700;position:sticky;top:0;z-index:50}
