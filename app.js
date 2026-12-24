@@ -1,6 +1,6 @@
-import { buildRoute, samplePoints, mergeStations, fuelLitres, shortlist, rank, haversineKm } from "./core.js?v=2.4";
-import { makeApi } from "./api.js?v=2.4";
-import { startI18n } from "./i18n.js?v=2.4";
+import { buildRoute, samplePoints, mergeStations, fuelLitres, shortlist, rank, haversineKm } from "./core.js?v=2.5";
+import { makeApi } from "./api.js?v=2.5";
+import { startI18n } from "./i18n.js?v=2.5";
 
 // ---------- small helpers ----------
 const $ = (s, el = document) => el.querySelector(s);
@@ -44,7 +44,7 @@ const noonNote = () => { const n = viennaNow(); return n.hh < 12 ? `Stations may
 
 // ---------- saved state ----------
 const KEY = "sprit.v1";
-const VERSION = "2.4";
+const VERSION = "2.5";
 const DEFAULTS = {
   areas: [{ name: "Klosterneuburg", lat: 48.3053, lon: 16.3246 }, { name: "Tulln", lat: 48.3317, lon: 16.0558 }, { name: "Vienna", lat: 48.2082, lon: 16.3738 }],
   stations: [], hist: {},
@@ -468,6 +468,12 @@ function renderResult(box, res, ctx) {
     h("div", null, `Fuel now ${p1(p.fuelNowL)} l, about ${p0(p.fuelNowL / p.consPer100 * 100)} km of range. With ${p1(p.reserveL)} l reserve you can drive ${p0(res.lastReachableKm)} km before you must have filled up.`),
     res.noStopNeeded ? h("div", { class: "chip good", style: "margin-top:8px" }, "You can make it without stopping. A top-up is optional.") : null);
   const parts = [head];
+  if (res.lastReachableKm <= 0.5 && !res.noStopNeeded) {
+    head.replaceChildren(h("div", { class: "sub" }, `${from.name} → ${to.name}: ${p0(rt.km)} km, ${hm(rt.min)}`),
+      h("div", { class: "verdict lv0" }, h("div", { class: "vt" }, "Fill up before you leave")),
+      h("p", { style: "margin:10px 0 0" }, `Your tank holds ${p1(p.fuelNowL)} l, which is at or below your ${p1(p.reserveL)} l reserve, so you cannot drive any further. Fill up near ${from.name} first. If the fuel level is wrong, correct "Fuel in the tank now" below and tap Recalculate.`));
+    box.replaceChildren(head); return;
+  }
   if (!best) parts.push(h("div", { class: "status err" }, res.noStopNeeded ? "No station within your distance limit." : `No reachable station within ${S.settings.maxOff} km of the route. Raise the distance limit or fill up before you leave.`));
   else {
     const link = h("a", { class: "btn primary", href: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.name)}&destination=${encodeURIComponent(to.name)}&waypoints=${best.lat},${best.lon}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Route via this stop");
