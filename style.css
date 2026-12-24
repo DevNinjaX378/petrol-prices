@@ -158,3 +158,4 @@ html[data-theme=graphite]{--bg:#f1f1ee;--card:#fbfbf9;--ink:#0a0a0a;--sub:#55554
 button.swap{width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;background:var(--card);box-shadow:var(--sh),inset 0 0 0 1.5px var(--line)}
 button.swap svg{width:22px;height:22px;fill:none;stroke:var(--acc);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 button.danger{background:var(--badbg);color:var(--badink)}
+details.more{margin-top:10px}details.more summary{cursor:pointer;padding:10px 4px;font-weight:600;color:var(--acc)}

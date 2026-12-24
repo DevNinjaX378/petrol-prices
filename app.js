@@ -379,7 +379,7 @@ function renderTrip() {
     if (!trip) return routesBox.replaceChildren();
     const fast = trip.rts[0], all = trip.rts.every((_, i) => fuelCost(i)), total = i => fuelCost(i).eur + trip.rts[i].min / 60 * tv();
     const bestI = all ? trip.rts.map((_, i) => i).sort((a, b) => total(a) - total(b))[0] : -1;
-    routesBox.replaceChildren(h("h3", { style: "margin:14px 0 4px" }, trip.rts.length > 1 ? "Routes" : "Route"),
+    routesBox.replaceChildren(...[h("h3", { style: "margin:14px 0 4px" }, trip.rts.length > 1 ? "Routes" : "Route"),
       ...trip.rts.map((r, i) => {
         const dm = r.min - fast.min, dk = r.km - fast.km, fc = fuelCost(i), f0 = fuelCost(0);
         let why = null;
@@ -389,25 +389,25 @@ function renderTrip() {
           h("div", { class: "sub" }, `${p0(r.km)} km` + (r.via ? `, via ${r.via}` : "") + (i > 0 ? `, ${dk >= 0 ? "+" : "−"}${p0(Math.abs(dk))} km` : "")),
           fc ? h("div", { class: "sub" }, `Fuel for the trip about ${p0(fc.eur)} €, best stop ${fc.best.name}, ${fc.best.city}`) : null, why);
       }),
-      trip.rts.length > 1 ? h("p", { class: "sub" }, `Fuel for the whole trip is priced at the best stop on each route. Your time counts at ${p0(tv())} € per hour${c.timeValue > 0 ? "" : " (set your own below)"}.`) : null);
+      trip.rts.length > 1 ? h("p", { class: "sub" }, `Fuel for the whole trip is priced at the best stop on each route. Your time counts at ${p0(tv())} € per hour${c.timeValue > 0 ? "" : " (set your own at the bottom)"}.`) : null].filter(Boolean));
   };
   const doSwap = () => { [t.from, t.to] = [t.to, t.from]; save(); const had = !!trip; trip = null; renderTrip(); if (had) tripBox.querySelector(".showroutes")?.click(); };
   const form = h("div", { class: "card" },
     withSuggest("From", bind(t, "from", { text: true, label: "From" })),
     h("div", { class: "swaprow" }, h("button", { class: "swap", "aria-label": "Swap start and destination", onclick: doSwap }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: "M8 4v16M8 20l-4-4M8 20l4-4M16 20V4M16 4l-4 4M16 4l4 4" })))),
     withSuggest("To", bind(t, "to", { text: true, label: "To" })),
-    h("div", { class: "actions" }, h("button", { class: "primary showroutes", onclick: () => showRoutes(out, drawRoutes, carBox, result) }, "Show routes"), h("button", { onclick: () => { t.from = ""; t.to = ""; save(); trip = null; renderTrip(); } }, "Clear")));
-  carBox.append(h("h3", { style: "margin:14px 0 4px" }, "Your car and fuel"), h("div", { class: "card" },
+    h("div", { class: "actions" }, h("button", { class: "primary showroutes", onclick: () => showRoutes(out, drawRoutes, carBox, result, showResult) }, "Show routes"), h("button", { onclick: () => { t.from = ""; t.to = ""; save(); trip = null; renderTrip(); } }, "Clear")));
+  carBox.append(h("h3", { style: "margin:18px 0 4px" }, "Your car and fuel"), h("div", { class: "card" },
     h("div", { class: "grid" }, field("Tank size (litres)", bind(c, "tankL", { label: "Tank size" })), field("Consumption (l/100 km)", bind(c, "cons", { label: "Consumption" })), field("Keep in reserve (litres)", bind(c, "reserveL", { label: "Reserve" }))),
     h("div", { style: "margin-top:10px" }, h("label", null, "Fuel in the tank now"), h("div", { class: "row" }, bind(c, "fuelValue", { label: "Fuel now" }), seg(c, "fuelKind", [["percent", "%"], ["litres", "litres"], ["range", "km range"]]))),
     h("div", { style: "margin-top:10px" }, h("label", null, "At the stop"), seg(c, "mode", [["full", "Fill the tank"], ["enough", "Just enough to arrive"]])),
     h("div", { class: "grid", style: "margin-top:10px" }, field("Max distance off the motorway (km)", bind(S.settings, "maxOff", { label: "Max distance" })), field("Value of your time (€ per hour)", bind(c, "timeValue", { label: "Time value" }))),
-    h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => findStops(out, drawRoutes, showResult, result) }, "Find the best fuel stop"))));
-  tripBox.replaceChildren(modeSeg(), h("h2", { style: "margin-top:16px" }, "Plan a trip"), form, routesBox, carBox, out, result);
+    h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => findStops(out, drawRoutes, showResult, result) }, "Recalculate"))));
+  tripBox.replaceChildren(modeSeg(), h("h2", { style: "margin-top:16px" }, "Plan a trip"), form, out, routesBox, result, carBox);
   drawRoutes(); showResult();
 }
 
-async function showRoutes(out, draw, carBox, result) {
+async function showRoutes(out, draw, carBox, result, showResult) {
   result.replaceChildren(); trip = null; draw(); const t = S.trip;
   try {
     status(out, "Finding your start and destination…");
@@ -415,7 +415,8 @@ async function showRoutes(out, draw, carBox, result) {
     const [from, to] = [await pick(t.from), await pick(t.to)];
     status(out, "Finding routes…"); const rts = await api.routes(from, to);
     trip = { from, to, rts, sel: 0, an: [] }; carBox.hidden = false; status(out, ""); draw();
-  } catch (e) { fail(out, e); }
+  } catch (e) { fail(out, e); return; }
+  findStops(out, draw, showResult, result);
 }
 
 // Prices along one route, then the best stops on it.
@@ -458,19 +459,22 @@ function renderResult(box, res, ctx) {
   const parts = [head];
   if (!best) parts.push(h("div", { class: "status err" }, res.noStopNeeded ? "No station within your distance limit." : `No reachable station within ${S.settings.maxOff} km of the route. Raise the distance limit or fill up before you leave.`));
   else {
-    const links = [h("a", { class: "btn primary", href: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.name)}&destination=${encodeURIComponent(to.name)}&waypoints=${best.lat},${best.lon}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Route via this stop"), h("a", { class: "btn", href: mapsLink(best), target: "_blank", rel: "noopener" }, "Directions")];
+    const link = h("a", { class: "btn primary", href: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(from.name)}&destination=${encodeURIComponent(to.name)}&waypoints=${best.lat},${best.lon}&travelmode=driving`, target: "_blank", rel: "noopener" }, "Route via this stop");
     const stopWorth = r => r.extraKm < 0.4 ? ["yes", "Right on your route"] : r.savingEur >= 1 ? ["yes", `Worth the detour: saves ${p2(r.savingEur)} €`] : r.savingEur >= 0.2 ? ["even", `Small saving: ${p2(r.savingEur)} €`] : ["no", "Not worth a detour unless you need fuel"];
     const bw = stopWorth(best);
-    parts.push(h("div", { class: "card best" }, h("div", { class: "verdict" + (bw[0] === "no" ? " no" : bw[0] === "even" ? " mid" : "") }, bw[1]), h("div", { class: "row top" }, h("div", { class: "grow" }, h("span", { class: "chip good" }, "Best stop"), h("h3", { style: "margin-top:6px" }, best.name), h("div", { class: "sub" }, stationLine(best))), pr(best.price), starBtn(best)),
-      h("p", { style: "margin:8px 0" }, `Leave the motorway about km ${p0(best.alongKm * K)} of ${p0(rt.km)} (around ${hm(minAt(best.alongKm))} into the trip). `, best.exact ? "" : h("span", { class: "warn" }, "Detour is an estimate. "),
-        `Detour ${p1(best.extraKm)} km, ${p0(best.extraMin)} min. You arrive with ${p1(Math.max(0, best.arrivalL))} l and buy ${p1(best.buyL)} l.`),
-      h("div", null, h("span", { class: "chip" }, `True price ${p3(best.effPerL)} €/l`), h("span", { class: "chip" }, `Total ${p2(best.totalEur)} €`), best.savingEur > 0.05 ? h("span", { class: "chip" }, `Saves about ${p2(best.savingEur)} € vs a typical stop`) : null),
-      !best.finishes ? h("p", { class: "warn" }, "This trip is longer than one tank: you will need another stop after this one.") : null, h("div", { class: "actions" }, links)));
+    const mk = (r, n) => { const w = stopWorth(r); return stRow(r, { rank: n + 1, best: n === 0, driveMin: minAt(r.alongKm), worth: h("span", { class: "worth " + w[0] }, w[1]),
+      sub: `Km ${p0(r.alongKm * K)}, detour ${r.exact ? "" : "~"}${p1(r.extraKm)} km, true price ${p3(r.effPerL)} €/l` }); };
+    const more = res.ranked.slice(3, 8);
+    parts.push(h("div", { class: "card best" }, h("h2", { style: "margin:0 0 8px" }, "Best places to fill up"),
+      h("div", { class: "verdict" + (bw[0] === "no" ? " no" : bw[0] === "even" ? " mid" : "") }, bw[1]),
+      h("div", { class: "board" }, res.ranked.slice(0, 3).map(mk)),
+      h("p", { style: "margin:10px 0 6px" }, `Best stop: leave the motorway about km ${p0(best.alongKm * K)} of ${p0(rt.km)} (around ${hm(minAt(best.alongKm))} into the trip). `, best.exact ? "" : h("span", { class: "warn" }, "Detour is an estimate. "),
+        `You arrive with ${p1(Math.max(0, best.arrivalL))} l and buy ${p1(best.buyL)} l, total ${p2(best.totalEur)} €.`),
+      !best.finishes ? h("p", { class: "warn" }, "This trip is longer than one tank: you will need another stop after this one.") : null,
+      h("div", { class: "actions" }, link),
+      more.length ? h("details", { class: "more" }, h("summary", null, "More stops"), h("div", { class: "board" }, more.map((r, n) => mk(r, n + 3)))) : null));
     parts.push(h("h2", null, "Price along the route"), h("div", { class: "card" }, chart(res, ctx)),
       h("p", { class: "sub" }, "Each dot is a station. Height is the true price per litre (pump price plus the cost of the detour spread over the litres you buy). Shaded area: you can still get there on your fuel."));
-    const stops = res.ranked.slice(0, 8).map((r, n) => { const w = stopWorth(r); return stRow(r, { rank: n + 1, best: n === 0, driveMin: minAt(r.alongKm), worth: h("span", { class: "worth " + w[0] }, w[1]),
-      sub: `Km ${p0(r.alongKm * K)}, detour ${r.exact ? "" : "~"}${p1(r.extraKm)} km, true price ${p3(r.effPerL)} €/l` }); });
-    parts.push(h("h2", null, "Top stops"), h("div", { class: "board" }, stops));
   }
   if (res.unreachable.length) parts.push(h("p", { class: "sub" }, `${res.unreachable.length} station${res.unreachable.length > 1 ? "s" : ""} along the route ${res.unreachable.length > 1 ? "lie" : "lies"} beyond your reserve and ${res.unreachable.length > 1 ? "are" : "is"} shown in grey on the chart.`));
   box.replaceChildren(...parts);
